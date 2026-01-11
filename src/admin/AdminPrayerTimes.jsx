@@ -30,15 +30,47 @@ const AdminPrayerTimes = () => {
     loadPrayerTimes()
   }, [])
 
+  // Normalize old data format to new format (arrays)
+  const normalizePrayerTimes = (data) => {
+    if (!data) return data
+
+    const normalized = JSON.parse(JSON.stringify(data)) // Deep clone
+
+    // Normalize Shabbat times - convert single values to arrays
+    if (normalized.shabbat) {
+      if (normalized.shabbat.friday) {
+        Object.keys(normalized.shabbat.friday).forEach(key => {
+          if (!Array.isArray(normalized.shabbat.friday[key])) {
+            normalized.shabbat.friday[key] = [normalized.shabbat.friday[key]]
+          }
+        })
+      }
+      if (normalized.shabbat.saturday) {
+        Object.keys(normalized.shabbat.saturday).forEach(key => {
+          if (!Array.isArray(normalized.shabbat.saturday[key])) {
+            normalized.shabbat.saturday[key] = [normalized.shabbat.saturday[key]]
+          }
+        })
+      }
+    }
+
+    return normalized
+  }
+
   const loadPrayerTimes = async () => {
     try {
       console.log('📥 Loading prayer times via Netlify Function...')
 
       const data = await fetchFromFirebase('firebase-prayer-times')
       console.log('✅ Prayer times loaded:', data)
-      setPrayerTimes(data)
+
+      // Normalize old format to new format
+      const normalizedData = normalizePrayerTimes(data)
+      console.log('🔄 Normalized prayer times:', normalizedData)
+
+      setPrayerTimes(normalizedData)
       // Backup to localStorage
-      localStorage.setItem('prayerTimes', JSON.stringify(data))
+      localStorage.setItem('prayerTimes', JSON.stringify(normalizedData))
     } catch (error) {
       console.error('❌ Error loading prayer times:', error)
       setMessage('שגיאה בטעינת זמני התפילות')
@@ -46,7 +78,8 @@ const AdminPrayerTimes = () => {
       const saved = localStorage.getItem('prayerTimes')
       if (saved) {
         console.log('📦 Loaded from localStorage fallback')
-        setPrayerTimes(JSON.parse(saved))
+        const normalizedData = normalizePrayerTimes(JSON.parse(saved))
+        setPrayerTimes(normalizedData)
       }
     } finally {
       setLoading(false)

@@ -9,6 +9,33 @@ const PrayerTimes = () => {
     fetchPrayerTimes()
   }, [])
 
+  // Normalize old data format to new format (arrays)
+  const normalizePrayerTimes = (data) => {
+    if (!data) return data
+
+    const normalized = JSON.parse(JSON.stringify(data)) // Deep clone
+
+    // Normalize Shabbat times - convert single values to arrays
+    if (normalized.shabbat) {
+      if (normalized.shabbat.friday) {
+        Object.keys(normalized.shabbat.friday).forEach(key => {
+          if (!Array.isArray(normalized.shabbat.friday[key])) {
+            normalized.shabbat.friday[key] = [normalized.shabbat.friday[key]]
+          }
+        })
+      }
+      if (normalized.shabbat.saturday) {
+        Object.keys(normalized.shabbat.saturday).forEach(key => {
+          if (!Array.isArray(normalized.shabbat.saturday[key])) {
+            normalized.shabbat.saturday[key] = [normalized.shabbat.saturday[key]]
+          }
+        })
+      }
+    }
+
+    return normalized
+  }
+
   const fetchPrayerTimes = async () => {
     try {
       console.log('📥 Fetching prayer times from Netlify Function...')
@@ -20,7 +47,11 @@ const PrayerTimes = () => {
 
       const data = await response.json()
       console.log('✅ Prayer times loaded:', data)
-      setPrayerTimes(data)
+
+      // Normalize old format to new format
+      const normalizedData = normalizePrayerTimes(data)
+
+      setPrayerTimes(normalizedData)
       setLoading(false)
     } catch (error) {
       console.error('❌ Error fetching prayer times:', error)
@@ -28,7 +59,8 @@ const PrayerTimes = () => {
       const saved = localStorage.getItem('prayerTimes')
       if (saved) {
         console.log('📦 Using cached prayer times')
-        setPrayerTimes(JSON.parse(saved))
+        const normalizedData = normalizePrayerTimes(JSON.parse(saved))
+        setPrayerTimes(normalizedData)
       }
       setLoading(false)
     }
