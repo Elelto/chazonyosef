@@ -1,8 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react'
 import { Bell, Save, Eye, AlertTriangle, Info, X, Upload, Trash2, Plus, Edit, List, Calendar } from 'lucide-react'
 import { fetchFromFirebase, saveToFirebase, uploadFile } from '../utils/api'
-import { storage } from '../firebase'
-import { ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage'
 import imageCompression from 'browser-image-compression'
 import AdminPopupPreview from './AdminPopupPreview'
 
@@ -404,35 +402,11 @@ const AdminPopup = () => {
 
       setCompressing(false)
       setUploading(true)
-      setMessage('⏳ מעלה תמונה...')
+      setMessage('⏳ מעלה תמונה מכווצת...')
 
-      // העלאה ישירה ל-Firebase Storage
-      const timestamp = Date.now()
-      const fileName = `popup/${timestamp}_${file.name.replace(/\.[^/.]+$/, '')}.webp`
-      const storageRef = ref(storage, fileName)
-      const uploadTask = uploadBytesResumable(storageRef, compressedFile)
-
-      await new Promise((resolve, reject) => {
-        uploadTask.on(
-          'state_changed',
-          (snapshot) => {
-            const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100
-            console.log(`📤 העלאה: ${Math.round(progress)}%`)
-          },
-          (error) => {
-            console.error('שגיאה בהעלאה:', error)
-            reject(error)
-          },
-          async () => {
-            const downloadURL = await getDownloadURL(uploadTask.snapshot.ref)
-            console.log('✅ התמונה הועלתה:', downloadURL)
-            resolve(downloadURL)
-          }
-        )
-      }).then((downloadURL) => {
-        setCurrentPopup(prev => ({ ...prev, actionUrl: downloadURL }))
-      })
-
+      // שימוש ב-uploadFile API הקיים (דרך Netlify Function) עם הקובץ המכווץ
+      const result = await uploadFile(compressedFile)
+      setCurrentPopup(prev => ({ ...prev, actionUrl: result.url }))
       setMessage('✅ התמונה נדחסה והועלתה בהצלחה! אל תשכח לשמור.')
       setTimeout(() => setMessage(''), 3000)
     } catch (error) {
