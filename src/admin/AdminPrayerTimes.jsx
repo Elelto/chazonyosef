@@ -11,14 +11,14 @@ const AdminPrayerTimes = () => {
     },
     shabbat: {
       friday: {
-        mincha: '18:30',
-        candleLighting: '19:15'
+        mincha: ['18:30'],
+        candleLighting: ['19:15']
       },
       saturday: {
-        shacharit: '08:30',
-        mincha: '19:00',
-        arvit: '20:15',
-        shabbatEnds: '20:25'
+        shacharit: ['08:30'],
+        mincha: ['19:00'],
+        arvit: ['20:15'],
+        shabbatEnds: ['20:25']
       }
     }
   })
@@ -33,7 +33,7 @@ const AdminPrayerTimes = () => {
   const loadPrayerTimes = async () => {
     try {
       console.log('📥 Loading prayer times via Netlify Function...')
-      
+
       const data = await fetchFromFirebase('firebase-prayer-times')
       console.log('✅ Prayer times loaded:', data)
       setPrayerTimes(data)
@@ -71,9 +71,21 @@ const AdminPrayerTimes = () => {
     setPrayerTimes(newTimes)
   }
 
-  const handleShabbatTimeChange = (day, field, value) => {
+  const handleShabbatTimeChange = (day, field, index, value) => {
     const newTimes = { ...prayerTimes }
-    newTimes.shabbat[day][field] = value
+    newTimes.shabbat[day][field][index] = value
+    setPrayerTimes(newTimes)
+  }
+
+  const addShabbatTime = (day, field) => {
+    const newTimes = { ...prayerTimes }
+    newTimes.shabbat[day][field].push('00:00')
+    setPrayerTimes(newTimes)
+  }
+
+  const removeShabbatTime = (day, field, index) => {
+    const newTimes = { ...prayerTimes }
+    newTimes.shabbat[day][field].splice(index, 1)
     setPrayerTimes(newTimes)
   }
 
@@ -81,16 +93,16 @@ const AdminPrayerTimes = () => {
     setSaving(true)
     setMessage('')
     console.log('💾 Saving prayer times via Netlify Function...', prayerTimes)
-    
+
     try {
       await saveToFirebase('firebase-prayer-times', prayerTimes)
-      
+
       // Backup to localStorage
       localStorage.setItem('prayerTimes', JSON.stringify(prayerTimes))
-      
+
       setMessage('✅ הזמנים נשמרו בהצלחה!')
       console.log('✅ Prayer times saved successfully')
-      
+
       setTimeout(() => setMessage(''), 3000)
     } catch (error) {
       console.error('❌ Error saving prayer times:', error)
@@ -127,7 +139,7 @@ const AdminPrayerTimes = () => {
         {/* Weekday Times */}
         <div className="mb-8">
           <h3 className="text-xl font-bold text-slate-800 mb-4">ימי חול</h3>
-          
+
           {/* Shacharit */}
           <div className="mb-6">
             <div className="flex items-center justify-between mb-3">
@@ -234,29 +246,78 @@ const AdminPrayerTimes = () => {
         {/* Shabbat Times */}
         <div>
           <h3 className="text-xl font-bold text-slate-800 mb-4">שבת קודש</h3>
-          
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Friday */}
             <div>
               <h4 className="font-medium text-slate-700 mb-3">ערב שבת</h4>
-              <div className="space-y-3">
+              <div className="space-y-4">
+                {/* Mincha */}
                 <div>
-                  <label className="block text-sm text-slate-600 mb-1">מנחה</label>
-                  <input
-                    type="time"
-                    value={prayerTimes.shabbat.friday.mincha}
-                    onChange={(e) => handleShabbatTimeChange('friday', 'mincha', e.target.value)}
-                    className="input-field"
-                  />
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-sm text-slate-600">מנחה</label>
+                    <button
+                      onClick={() => addShabbatTime('friday', 'mincha')}
+                      className="text-primary-600 hover:text-primary-700 flex items-center gap-1 text-xs"
+                    >
+                      <Plus size={14} />
+                      הוסף
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {prayerTimes.shabbat.friday.mincha.map((time, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          type="time"
+                          value={time}
+                          onChange={(e) => handleShabbatTimeChange('friday', 'mincha', index, e.target.value)}
+                          className="input-field"
+                        />
+                        {prayerTimes.shabbat.friday.mincha.length > 1 && (
+                          <button
+                            onClick={() => removeShabbatTime('friday', 'mincha', index)}
+                            className="text-red-600 hover:text-red-700 p-2"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
+
+                {/* Candle Lighting */}
                 <div>
-                  <label className="block text-sm text-slate-600 mb-1">הדלקת נרות</label>
-                  <input
-                    type="time"
-                    value={prayerTimes.shabbat.friday.candleLighting}
-                    onChange={(e) => handleShabbatTimeChange('friday', 'candleLighting', e.target.value)}
-                    className="input-field"
-                  />
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-sm text-slate-600">הדלקת נרות</label>
+                    <button
+                      onClick={() => addShabbatTime('friday', 'candleLighting')}
+                      className="text-primary-600 hover:text-primary-700 flex items-center gap-1 text-xs"
+                    >
+                      <Plus size={14} />
+                      הוסף
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {prayerTimes.shabbat.friday.candleLighting.map((time, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          type="time"
+                          value={time}
+                          onChange={(e) => handleShabbatTimeChange('friday', 'candleLighting', index, e.target.value)}
+                          className="input-field"
+                        />
+                        {prayerTimes.shabbat.friday.candleLighting.length > 1 && (
+                          <button
+                            onClick={() => removeShabbatTime('friday', 'candleLighting', index)}
+                            className="text-red-600 hover:text-red-700 p-2"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -264,42 +325,141 @@ const AdminPrayerTimes = () => {
             {/* Saturday */}
             <div>
               <h4 className="font-medium text-slate-700 mb-3">יום שבת</h4>
-              <div className="space-y-3">
+              <div className="space-y-4">
+                {/* Shacharit */}
                 <div>
-                  <label className="block text-sm text-slate-600 mb-1">שחרית</label>
-                  <input
-                    type="time"
-                    value={prayerTimes.shabbat.saturday.shacharit}
-                    onChange={(e) => handleShabbatTimeChange('saturday', 'shacharit', e.target.value)}
-                    className="input-field"
-                  />
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-sm text-slate-600">שחרית</label>
+                    <button
+                      onClick={() => addShabbatTime('saturday', 'shacharit')}
+                      className="text-primary-600 hover:text-primary-700 flex items-center gap-1 text-xs"
+                    >
+                      <Plus size={14} />
+                      הוסף
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {prayerTimes.shabbat.saturday.shacharit.map((time, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          type="time"
+                          value={time}
+                          onChange={(e) => handleShabbatTimeChange('saturday', 'shacharit', index, e.target.value)}
+                          className="input-field"
+                        />
+                        {prayerTimes.shabbat.saturday.shacharit.length > 1 && (
+                          <button
+                            onClick={() => removeShabbatTime('saturday', 'shacharit', index)}
+                            className="text-red-600 hover:text-red-700 p-2"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
+
+                {/* Mincha */}
                 <div>
-                  <label className="block text-sm text-slate-600 mb-1">מנחה</label>
-                  <input
-                    type="time"
-                    value={prayerTimes.shabbat.saturday.mincha}
-                    onChange={(e) => handleShabbatTimeChange('saturday', 'mincha', e.target.value)}
-                    className="input-field"
-                  />
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-sm text-slate-600">מנחה</label>
+                    <button
+                      onClick={() => addShabbatTime('saturday', 'mincha')}
+                      className="text-primary-600 hover:text-primary-700 flex items-center gap-1 text-xs"
+                    >
+                      <Plus size={14} />
+                      הוסף
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {prayerTimes.shabbat.saturday.mincha.map((time, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          type="time"
+                          value={time}
+                          onChange={(e) => handleShabbatTimeChange('saturday', 'mincha', index, e.target.value)}
+                          className="input-field"
+                        />
+                        {prayerTimes.shabbat.saturday.mincha.length > 1 && (
+                          <button
+                            onClick={() => removeShabbatTime('saturday', 'mincha', index)}
+                            className="text-red-600 hover:text-red-700 p-2"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
+
+                {/* Arvit */}
                 <div>
-                  <label className="block text-sm text-slate-600 mb-1">ערבית</label>
-                  <input
-                    type="time"
-                    value={prayerTimes.shabbat.saturday.arvit}
-                    onChange={(e) => handleShabbatTimeChange('saturday', 'arvit', e.target.value)}
-                    className="input-field"
-                  />
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-sm text-slate-600">ערבית</label>
+                    <button
+                      onClick={() => addShabbatTime('saturday', 'arvit')}
+                      className="text-primary-600 hover:text-primary-700 flex items-center gap-1 text-xs"
+                    >
+                      <Plus size={14} />
+                      הוסף
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {prayerTimes.shabbat.saturday.arvit.map((time, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          type="time"
+                          value={time}
+                          onChange={(e) => handleShabbatTimeChange('saturday', 'arvit', index, e.target.value)}
+                          className="input-field"
+                        />
+                        {prayerTimes.shabbat.saturday.arvit.length > 1 && (
+                          <button
+                            onClick={() => removeShabbatTime('saturday', 'arvit', index)}
+                            className="text-red-600 hover:text-red-700 p-2"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
+
+                {/* Shabbat Ends */}
                 <div>
-                  <label className="block text-sm text-slate-600 mb-1">צאת השבת</label>
-                  <input
-                    type="time"
-                    value={prayerTimes.shabbat.saturday.shabbatEnds}
-                    onChange={(e) => handleShabbatTimeChange('saturday', 'shabbatEnds', e.target.value)}
-                    className="input-field"
-                  />
+                  <div className="flex items-center justify-between mb-2">
+                    <label className="block text-sm text-slate-600">צאת השבת</label>
+                    <button
+                      onClick={() => addShabbatTime('saturday', 'shabbatEnds')}
+                      className="text-primary-600 hover:text-primary-700 flex items-center gap-1 text-xs"
+                    >
+                      <Plus size={14} />
+                      הוסף
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {prayerTimes.shabbat.saturday.shabbatEnds.map((time, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <input
+                          type="time"
+                          value={time}
+                          onChange={(e) => handleShabbatTimeChange('saturday', 'shabbatEnds', index, e.target.value)}
+                          className="input-field"
+                        />
+                        {prayerTimes.shabbat.saturday.shabbatEnds.length > 1 && (
+                          <button
+                            onClick={() => removeShabbatTime('saturday', 'shabbatEnds', index)}
+                            className="text-red-600 hover:text-red-700 p-2"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

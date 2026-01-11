@@ -13,11 +13,11 @@ const PrayerTimes = () => {
     try {
       console.log('📥 Fetching prayer times from Netlify Function...')
       const response = await fetch('/.netlify/functions/firebase-prayer-times')
-      
+
       if (!response.ok) {
         throw new Error('Failed to fetch prayer times')
       }
-      
+
       const data = await response.json()
       console.log('✅ Prayer times loaded:', data)
       setPrayerTimes(data)
@@ -159,18 +159,44 @@ const PrayerTimes = () => {
             {/* Friday */}
             <div className="card bg-gradient-to-br from-gold-50 to-gold-100">
               <h3 className="text-xl font-bold text-slate-800 mb-4">ערב שבת</h3>
-              <div className="space-y-3">
-                <div className="flex items-center justify-between p-3 bg-white rounded-lg">
-                  <span className="font-medium text-slate-700">מנחה</span>
-                  <span className="text-2xl font-bold text-gold-600">
-                    {prayerTimes.shabbat.friday.mincha}
-                  </span>
+              <div className="space-y-4">
+                {/* Mincha */}
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-600 mb-2">מנחה</h4>
+                  <div className="space-y-2">
+                    {Array.isArray(prayerTimes.shabbat.friday.mincha) ? (
+                      prayerTimes.shabbat.friday.mincha.map((time, index) => (
+                        <div key={index} className="flex items-center justify-between p-3 bg-white rounded-lg">
+                          <span className="font-medium text-slate-700">מניין {index + 1}</span>
+                          <span className="text-2xl font-bold text-gold-600">{time}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center justify-between p-3 bg-white rounded-lg">
+                        <span className="font-medium text-slate-700">מנחה</span>
+                        <span className="text-2xl font-bold text-gold-600">{prayerTimes.shabbat.friday.mincha}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between p-3 bg-white rounded-lg">
-                  <span className="font-medium text-slate-700">הדלקת נרות</span>
-                  <span className="text-2xl font-bold text-gold-600">
-                    {prayerTimes.shabbat.friday.candleLighting}
-                  </span>
+                {/* Candle Lighting */}
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-600 mb-2">הדלקת נרות</h4>
+                  <div className="space-y-2">
+                    {Array.isArray(prayerTimes.shabbat.friday.candleLighting) ? (
+                      prayerTimes.shabbat.friday.candleLighting.map((time, index) => (
+                        <div key={index} className="flex items-center justify-between p-3 bg-white rounded-lg">
+                          <span className="font-medium text-slate-700">זמן {index + 1}</span>
+                          <span className="text-2xl font-bold text-gold-600">{time}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center justify-between p-3 bg-white rounded-lg">
+                        <span className="font-medium text-slate-700">הדלקת נרות</span>
+                        <span className="text-2xl font-bold text-gold-600">{prayerTimes.shabbat.friday.candleLighting}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -178,30 +204,82 @@ const PrayerTimes = () => {
             {/* Saturday */}
             <div className="card bg-gradient-to-br from-primary-50 to-primary-100">
               <h3 className="text-xl font-bold text-slate-800 mb-4">יום שבת</h3>
-              <div className="space-y-3">
-                <div className="flex items-center justify-between p-3 bg-white rounded-lg">
-                  <span className="font-medium text-slate-700">שחרית</span>
-                  <span className="text-2xl font-bold text-primary-600">
-                    {prayerTimes.shabbat.saturday.shacharit}
-                  </span>
+              <div className="space-y-4">
+                {/* Shacharit */}
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-600 mb-2">שחרית</h4>
+                  <div className="space-y-2">
+                    {Array.isArray(prayerTimes.shabbat.saturday.shacharit) ? (
+                      prayerTimes.shabbat.saturday.shacharit.map((time, index) => (
+                        <div key={index} className="flex items-center justify-between p-3 bg-white rounded-lg">
+                          <span className="font-medium text-slate-700">מניין {index + 1}</span>
+                          <span className="text-2xl font-bold text-primary-600">{time}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center justify-between p-3 bg-white rounded-lg">
+                        <span className="font-medium text-slate-700">שחרית</span>
+                        <span className="text-2xl font-bold text-primary-600">{prayerTimes.shabbat.saturday.shacharit}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between p-3 bg-white rounded-lg">
-                  <span className="font-medium text-slate-700">מנחה</span>
-                  <span className="text-2xl font-bold text-primary-600">
-                    {prayerTimes.shabbat.saturday.mincha}
-                  </span>
+                {/* Mincha */}
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-600 mb-2">מנחה</h4>
+                  <div className="space-y-2">
+                    {Array.isArray(prayerTimes.shabbat.saturday.mincha) ? (
+                      prayerTimes.shabbat.saturday.mincha.map((time, index) => (
+                        <div key={index} className="flex items-center justify-between p-3 bg-white rounded-lg">
+                          <span className="font-medium text-slate-700">מניין {index + 1}</span>
+                          <span className="text-2xl font-bold text-primary-600">{time}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center justify-between p-3 bg-white rounded-lg">
+                        <span className="font-medium text-slate-700">מנחה</span>
+                        <span className="text-2xl font-bold text-primary-600">{prayerTimes.shabbat.saturday.mincha}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between p-3 bg-white rounded-lg">
-                  <span className="font-medium text-slate-700">ערבית</span>
-                  <span className="text-2xl font-bold text-primary-600">
-                    {prayerTimes.shabbat.saturday.arvit}
-                  </span>
+                {/* Arvit */}
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-600 mb-2">ערבית</h4>
+                  <div className="space-y-2">
+                    {Array.isArray(prayerTimes.shabbat.saturday.arvit) ? (
+                      prayerTimes.shabbat.saturday.arvit.map((time, index) => (
+                        <div key={index} className="flex items-center justify-between p-3 bg-white rounded-lg">
+                          <span className="font-medium text-slate-700">מניין {index + 1}</span>
+                          <span className="text-2xl font-bold text-primary-600">{time}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center justify-between p-3 bg-white rounded-lg">
+                        <span className="font-medium text-slate-700">ערבית</span>
+                        <span className="text-2xl font-bold text-primary-600">{prayerTimes.shabbat.saturday.arvit}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-center justify-between p-3 bg-white rounded-lg">
-                  <span className="font-medium text-slate-700">צאת השבת</span>
-                  <span className="text-2xl font-bold text-primary-600">
-                    {prayerTimes.shabbat.saturday.shabbatEnds}
-                  </span>
+                {/* Shabbat Ends */}
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-600 mb-2">צאת השבת</h4>
+                  <div className="space-y-2">
+                    {Array.isArray(prayerTimes.shabbat.saturday.shabbatEnds) ? (
+                      prayerTimes.shabbat.saturday.shabbatEnds.map((time, index) => (
+                        <div key={index} className="flex items-center justify-between p-3 bg-white rounded-lg">
+                          <span className="font-medium text-slate-700">זמן {index + 1}</span>
+                          <span className="text-2xl font-bold text-primary-600">{time}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex items-center justify-between p-3 bg-white rounded-lg">
+                        <span className="font-medium text-slate-700">צאת השבת</span>
+                        <span className="text-2xl font-bold text-primary-600">{prayerTimes.shabbat.saturday.shabbatEnds}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
