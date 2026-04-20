@@ -1,9 +1,28 @@
 import { useState, useEffect, useRef } from 'react'
-import { Image, Plus, Trash2, Save, Upload, Edit2, X, GripVertical, Check, Tag, Filter } from 'lucide-react'
+import { Image, Trash2, Save, Upload, Edit2, X, GripVertical, Tag, Filter } from 'lucide-react'
 import { fetchFromFirebase, saveToFirebase } from '../utils/api'
 import { storage } from '../firebase'
-import { ref, uploadBytesResumable, getDownloadURL, deleteObject, listAll, getMetadata } from 'firebase/storage'
+import { ref, getMetadata } from 'firebase/storage'
 import imageCompression from 'browser-image-compression'
+
+// Helper: call the secure Netlify gallery function
+const galleryFunction = async (body) => {
+  const user = window.netlifyIdentity?.currentUser()
+  const token = user ? await user.jwt() : null
+
+  const res = await fetch('/.netlify/functions/upload-gallery', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    body: JSON.stringify(body)
+  })
+
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || 'Gallery function error')
+  return data
+}
 
 const CATEGORIES = ['אירועים', 'בית המדרש', 'שיעורים', 'חגים', 'פעילויות', 'אחר']
 
@@ -193,38 +212,40 @@ const AdminGallery = () => {
         setCompressing(false)
         
         const timestamp = Date.now() + i
-        const baseFileName = file.name.replace(/\.[^/.]+$/, '')
+        const baseFileName = file.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_')
         const urls = {}
         const storagePaths = {}
 
-        // העלאת 3 הגרסאות
-        for (const [sizeName, compressedFile] of Object.entries(responsiveImages)) {
-          const fileName = `gallery/${timestamp}_${baseFileName}_${sizeName}.webp`
-          const storageRef = ref(storage, fileName)
-          const uploadTask = uploadBytesResumable(storageRef, compressedFile)
+        // העלאת 3 הגרסאות דרך Netlify Function
+        const sizeNames = Object.keys(responsiveImages)
+        for (let s = 0; s < sizeNames.length; s++) {
+          const sizeName = sizeNames[s]
+          const compressedFile = responsiveImages[sizeName]
+          const fileName = `${timestamp}_${baseFileName}_${sizeName}.webp`
 
-          await new Promise((resolve, reject) => {
-            uploadTask.on(
-              'state_changed',
-              (snapshot) => {
-                const progress = (snapshot.bytesTransferred / snapshot.totalBytes) * 100
-                const sizeProgress = progress / 3 // מחלקים ל-3 כי יש 3 גרסאות
-                const baseProgress = (Object.keys(urls).length / 3) * 100
-                progressMap[fileId] = baseProgress + sizeProgress
-                setUploadProgress({...progressMap})
-              },
-              (error) => {
-                console.error(`Upload error (${sizeName}):`, error)
-                reject(error)
-              },
-              async () => {
-                const downloadURL = await getDownloadURL(uploadTask.snapshot.ref)
-                urls[sizeName] = downloadURL
-                storagePaths[sizeName] = fileName
-                resolve()
-              }
-            )
+          // המר ל-base64
+          const base64 = await new Promise((resolve) => {
+            const reader = new FileReader()
+            reader.onloadend = () => resolve(reader.result)
+            reader.readAsDataURL(compressedFile)
           })
+
+          // עדכן progress
+          progressMap[fileId] = (s / sizeNames.length) * 100
+          setUploadProgress({...progressMap})
+
+          const result = await galleryFunction({
+            action: 'upload',
+            fileData: base64,
+            fileName,
+            contentType: 'image/webp'
+          })
+
+          urls[sizeName] = result.url
+          storagePaths[sizeName] = result.storagePath
+
+          progressMap[fileId] = ((s + 1) / sizeNames.length) * 100
+          setUploadProgress({...progressMap})
         }
 
         const imageToAdd = {
@@ -283,12 +304,11 @@ const AdminGallery = () => {
     try {
       const imageToDelete = images.find(img => img.id === id)
       
-      // מחיקת כל 3 הגרסאות
+      // מחיקת כל 3 הגרסאות דרך Netlify Function
       if (imageToDelete?.storagePaths) {
         for (const [sizeName, path] of Object.entries(imageToDelete.storagePaths)) {
           try {
-            const storageRef = ref(storage, path)
-            await deleteObject(storageRef)
+            await galleryFunction({ action: 'delete', storagePath: path })
             console.log(`🗑️ נמחק: ${sizeName}`)
           } catch (err) {
             console.warn(`Failed to delete ${sizeName}:`, err)
@@ -296,8 +316,11 @@ const AdminGallery = () => {
         }
       } else if (imageToDelete?.storagePath) {
         // תמיכה לאחור בתמונות ישנות
-        const storageRef = ref(storage, imageToDelete.storagePath)
-        await deleteObject(storageRef)
+        try {
+          await galleryFunction({ action: 'delete', storagePath: imageToDelete.storagePath })
+        } catch (err) {
+          console.warn('Failed to delete old-format image:', err)
+        }
       }
       
       const updatedImages = images.filter(img => img.id !== id)
@@ -387,17 +410,12 @@ const AdminGallery = () => {
         }
       })
 
-      // 2. רשום את כל הקבצים ב-Storage
-      const galleryRef = ref(storage, 'gallery')
-      const filesList = await listAll(galleryRef)
+      // 2. רשום את כל הקבצים ב-Storage דרך Netlify Function
+      const listResult = await galleryFunction({ action: 'list' })
+      const allPaths = listResult.paths || []
 
       // 3. מצא קבצים יתומים
-      const orphanedFiles = []
-      filesList.items.forEach(fileRef => {
-        if (!registeredPaths.has(fileRef.fullPath)) {
-          orphanedFiles.push(fileRef)
-        }
-      })
+      const orphanedFiles = allPaths.filter(path => !registeredPaths.has(path))
 
       if (orphanedFiles.length === 0) {
         setMessage('✅ לא נמצאו קבצים יתומים! הכל נקי.')
@@ -406,21 +424,21 @@ const AdminGallery = () => {
         return
       }
 
-      // 4. מחק קבצים יתומים
+      // 4. מחק קבצים יתומים דרך Netlify Function
       setMessage(`🗑️ נמצאו ${orphanedFiles.length} קבצים יתומים, מוחק...`)
       
       let deleted = 0
-      for (const fileRef of orphanedFiles) {
+      for (const storagePath of orphanedFiles) {
         try {
-          await deleteObject(fileRef)
-          console.log(`✅ נמחק: ${fileRef.name}`)
+          await galleryFunction({ action: 'delete', storagePath })
+          console.log(`✅ נמחק: ${storagePath}`)
           deleted++
         } catch (error) {
-          console.error(`❌ שגיאה במחיקת ${fileRef.name}:`, error.message)
+          console.error(`❌ שגיאה במחיקת ${storagePath}:`, error.message)
         }
       }
 
-      const savedSpace = (deleted * 0.2).toFixed(2) // ממוצע 200KB לקובץ
+      const savedSpace = (deleted * 0.2).toFixed(2)
       setMessage(`✅ נמחקו ${deleted} מתוך ${orphanedFiles.length} קבצים יתומים! חיסכון: ~${savedSpace}MB`)
       setTimeout(() => setMessage(''), 5000)
     } catch (error) {
