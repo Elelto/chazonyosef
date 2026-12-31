@@ -208,13 +208,22 @@ const InstallPrompt = () => {
 
   if (isIOS && !isInstalled) {
     return (
-      <button
-        onClick={() => setShowIOSInstructions(true)}
-        className="fixed bottom-4 left-4 right-4 bg-gradient-to-r from-blue-600 to-purple-600 text-white py-3 px-6 rounded-xl shadow-lg flex items-center justify-center gap-2 font-semibold hover:shadow-xl transition-all z-40 md:left-auto md:right-4 md:w-auto"
-      >
-        <Download className="w-5 h-5" />
-        התקן אפליקציה
-      </button>
+      <div className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-4 right-4 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-xl shadow-lg flex items-center z-40 md:left-auto md:right-4 md:w-auto">
+        <button
+          onClick={() => setShowIOSInstructions(true)}
+          className="flex-1 min-h-12 pr-6 pl-2 flex items-center justify-center gap-2 font-semibold"
+        >
+          <Download className="w-5 h-5" />
+          התקן אפליקציה
+        </button>
+        <button
+          onClick={handlePermanentDismiss}
+          aria-label="סגירת הצעת ההתקנה"
+          className="w-12 h-12 flex-shrink-0 flex items-center justify-center text-white/90"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
     );
   }
 

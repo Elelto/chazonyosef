@@ -26,7 +26,7 @@ const Navbar = () => {
   const isActive = (path) => location.pathname === path
 
   return (
-    <nav className="sticky top-0 z-50 bg-white/95 backdrop-blur-sm border-b border-slate-200">
+    <nav className="sticky top-[env(safe-area-inset-top)] z-50 bg-white/95 backdrop-blur-sm border-b border-slate-200">
       <div className="container-custom">
         <div className="flex items-center justify-between h-20">
           {/* Logo */}

@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { Bell, BellOff, X } from 'lucide-react'
 import { getMessaging, getToken, onMessage } from 'firebase/messaging'
 
-const NotificationPermission = () => {
+const NotificationControls = () => {
   const [permission, setPermission] = useState(Notification.permission)
   const [showPrompt, setShowPrompt] = useState(false)
   const [token, setToken] = useState(null)
@@ -279,6 +279,13 @@ const NotificationPermission = () => {
       )}
     </>
   )
+}
+
+// Safari on iPhone has no Notification API unless the site was added to the home screen.
+// Touching it there throws and blanks the whole site, so render nothing instead.
+const NotificationPermission = () => {
+  const supported = 'Notification' in window && 'serviceWorker' in navigator
+  return supported ? <NotificationControls /> : null
 }
 
 export default NotificationPermission

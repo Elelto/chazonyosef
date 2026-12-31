@@ -62,7 +62,7 @@
     font-family: var(--font-family);
     direction: rtl;
     min-height: 100vh;
-    overflow-x: hidden;
+    overflow-x: clip; /* not hidden: that makes body a scroll container and breaks the sticky navbar */
   }
   
   html {

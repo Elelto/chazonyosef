@@ -166,10 +166,10 @@ const Contact = () => {
                     <p className="text-slate-600">
                       {pageContent.contactInfo.address}
                     </p>
-                  </div>normlizd
+                  </div>
                 </div>
               </div>
-normlizd
+
               {/* Phone */}
               <div className="card hover:shadow-xl transition-shadow">
                 <div className="flex items-start gap-4">
