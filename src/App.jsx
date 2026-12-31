@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom'
+import { BrowserRouter as Router, Routes, Route, useLocation, useNavigationType } from 'react-router-dom'
 import { useEffect } from 'react'
 import Navbar from './components/Navbar'
 import Footer from './components/Footer'
@@ -17,6 +17,18 @@ import UrgentPopup from './components/UrgentPopup'
 import InstallPrompt from './components/InstallPrompt'
 import PWAStatus from './components/PWAStatus'
 import NotificationPermission from './components/NotificationPermission'
+
+// New pages start at the top; Back/Forward keeps the browser's own position
+function ScrollToTop() {
+  const { pathname } = useLocation()
+  const navigationType = useNavigationType()
+
+  useEffect(() => {
+    if (navigationType !== 'POP') window.scrollTo(0, 0)
+  }, [pathname])
+
+  return null
+}
 
 function AppContent() {
   const { colorsLoaded } = useColors()
@@ -61,7 +73,8 @@ function AppContent() {
   const isProduction = window.location.protocol === 'https:';
 
   return (
-    <Router future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <Router>
+      <ScrollToTop />
       <div className="min-h-screen flex flex-col">
         {isProduction && <PWAStatus />}
         {isProduction && <InstallPrompt />}

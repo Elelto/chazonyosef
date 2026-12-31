@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Clock, Image, Mail, Phone, BookOpen, Users, Heart } from 'lucide-react'
 import { fetchFromFirebase } from '../utils/api'
+import LatestAlbums from '../components/home/LatestAlbums'
+import { useLatestAlbums } from '../components/home/useLatestAlbums'
 
 // Default content for development mode
 const defaultContent = {
@@ -69,6 +71,8 @@ const Home = () => {
   const [content, setContent] = useState(null)
   const [loading, setLoading] = useState(true)
   const isDev = import.meta.env.DEV
+  // Requested here, not in the section, so it loads alongside the site content
+  const latestAlbums = useLatestAlbums(3)
 
   useEffect(() => {
     loadContent()
@@ -165,6 +169,9 @@ const Home = () => {
           </div>
         </div>
       </section>
+
+      {/* Latest photos and videos from the gallery */}
+      <LatestAlbums albums={latestAlbums} />
 
       {/* About Section */}
       <section className="py-20 bg-slate-50 border-b border-slate-200">

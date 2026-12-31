@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v1.0.0';
+const CACHE_VERSION = 'v1.1.0';
 const STATIC_CACHE = `static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE = `dynamic-${CACHE_VERSION}`;
 const IMAGE_CACHE = `images-${CACHE_VERSION}`;
@@ -95,6 +95,17 @@ function shouldCache(url) {
   return true;
 }
 
+// Leave these to the browser: video and Range requests answer with 206, which the
+// Cache API rejects, and whole videos would fill the storage quota. A 'no-store'
+// request must never be answered from an old cached copy.
+function shouldBypass(request) {
+  return request.headers.has('range') ||
+    request.destination === 'video' ||
+    request.destination === 'audio' ||
+    request.cache === 'no-store' ||
+    /\.(mp4|m4v|webm|mov)$/i.test(new URL(request.url).pathname);
+}
+
 function getCacheStrategy(url) {
   for (const pattern of CACHE_STRATEGIES.static) {
     if (pattern.test(url)) return 'cacheFirst';
@@ -121,7 +132,7 @@ async function cacheFirstStrategy(request, cacheName) {
   try {
     const networkResponse = await fetch(request);
     
-    if (networkResponse.ok && shouldCache(request.url)) {
+    if (networkResponse.status === 200 && shouldCache(request.url)) {
       const cache = await caches.open(cacheName);
       cache.put(request, networkResponse.clone());
     }
@@ -137,7 +148,7 @@ async function networkFirstStrategy(request, cacheName) {
   try {
     const networkResponse = await fetch(request);
     
-    if (networkResponse.ok && shouldCache(request.url)) {
+    if (networkResponse.status === 200 && shouldCache(request.url)) {
       const cache = await caches.open(cacheName);
       cache.put(request, networkResponse.clone());
     }
@@ -167,7 +178,7 @@ async function staleWhileRevalidate(request, cacheName) {
   const cachedResponse = await caches.match(request);
   
   const fetchPromise = fetch(request).then(networkResponse => {
-    if (networkResponse.ok && shouldCache(request.url)) {
+    if (networkResponse.status === 200 && shouldCache(request.url)) {
       const cache = caches.open(cacheName);
       cache.then(c => c.put(request, networkResponse.clone()));
     }
@@ -186,6 +197,10 @@ self.addEventListener('fetch', (event) => {
   }
   
   if (url.includes('chrome-extension://')) {
+    return;
+  }
+
+  if (shouldBypass(request)) {
     return;
   }
   

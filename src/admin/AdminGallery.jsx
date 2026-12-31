@@ -1,568 +1,587 @@
-import { useState, useEffect, useRef } from 'react'
-import { Image, Trash2, Save, Upload, Edit2, X, GripVertical, Tag, Filter } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase } from '../utils/api'
-import { storage } from '../firebase'
-import { ref, getMetadata } from 'firebase/storage'
-import imageCompression from 'browser-image-compression'
-
-// Helper: call the secure Netlify gallery function
-const galleryFunction = async (body) => {
-  const user = window.netlifyIdentity?.currentUser()
-  const token = user ? await user.jwt() : null
-
-  const res = await fetch('/.netlify/functions/upload-gallery', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    },
-    body: JSON.stringify(body)
-  })
-
-  const data = await res.json()
-  if (!res.ok) throw new Error(data.error || 'Gallery function error')
-  return data
-}
+import { useState, useEffect, useMemo, useRef } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Edit2, Film, Filter, FolderOpen,
+  Image, Play, RefreshCw, Save, Tag, Trash2, Upload, Wrench, X
+} from 'lucide-react'
+import {
+  formatCounts, formatDuration, getMedium, groupIntoAlbums, hasRealTitle, isVideo
+} from '../utils/gallery'
+import {
+  UserError, cacheGallery, deleteFiles, inspectStorage, isVideoFile, loadCachedGallery,
+  loadLiveGallery, prepareVideo, rejectReason, saveGallery, storagePathsOf, uploadMedia
+} from '../utils/galleryUpload'
 
 const CATEGORIES = ['אירועים', 'בית המדרש', 'שיעורים', 'חגים', 'פעילויות', 'אחר']
+const NEW_ALBUM = 'new'
+const EMPTY_FORM = { album: NEW_ALBUM, albumTitle: '', title: '', description: '', category: '', tags: '' }
+
+const MESSAGE_STYLES = {
+  success: 'bg-green-50 border-green-200 text-green-800',
+  info: 'bg-blue-50 border-blue-200 text-blue-800',
+  warning: 'bg-amber-50 border-amber-300 text-amber-900',
+  error: 'bg-red-50 border-red-200 text-red-800'
+}
+
+const parseTags = (text) => text.split(',').map((tag) => tag.trim()).filter(Boolean)
+const newAlbumId = () => `a${Date.now()}`
+const fileKey = (file) => `${file.name}|${file.size}|${file.lastModified}`
+const countFiles = (count) => (count === 1 ? 'קובץ אחד' : `${count} קבצים`)
+const errorText = (error, fallback) => (error instanceof UserError ? error.message : fallback)
+
+/** The shared id of an album, or null while it is only inferred from an upload batch. */
+const albumIdOf = (album) => album.items.find((item) => item.album)?.album || null
+
+/** Writes the album fields on the given items, so the album stops depending on inference. */
+const assignAlbum = (items, members, fields) => {
+  const ids = new Set(members.map((item) => item.id))
+  return items.map((item) => (ids.has(item.id) ? { ...item, ...fields } : item))
+}
+
+/** An inferred batch falls apart when one item is edited, so fix its membership first. */
+const pinBatch = (items, id) => {
+  const album = groupIntoAlbums(items).find((group) => group.items.some((item) => item.id === id))
+  if (!album || albumIdOf(album) || album.items.length < 2) return items
+  return assignAlbum(items, album.items, { album: newAlbumId(), albumTitle: album.title })
+}
+
+const Message = ({ type, children }) => (
+  <div
+    role={type === 'error' ? 'alert' : 'status'}
+    className={`p-4 border rounded-lg whitespace-pre-line ${MESSAGE_STYLES[type]}`}
+  >
+    {children}
+  </div>
+)
+
+const Field = ({ label, icon: Icon, hint, children }) => (
+  <label className="block">
+    <span className="text-slate-700 font-medium mb-2 flex items-center gap-2">
+      {Icon && <Icon size={16} />}
+      {label}
+    </span>
+    {children}
+    {hint && <span className="block text-xs text-slate-500 mt-1">{hint}</span>}
+  </label>
+)
+
+const CategoryOptions = ({ current }) => (
+  <>
+    <option value="">בחר קטגוריה...</option>
+    {current && !CATEGORIES.includes(current) && <option value={current}>{current}</option>}
+    {CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}
+  </>
+)
+
+const IconButton = ({ label, icon: Icon, className = 'text-slate-600 hover:bg-slate-100', ...props }) => (
+  <button
+    type="button"
+    title={label}
+    aria-label={label}
+    className={`h-11 w-11 flex items-center justify-center rounded-lg transition-colors disabled:opacity-30 disabled:cursor-not-allowed ${className}`}
+    {...props}
+  >
+    <Icon size={18} />
+  </button>
+)
+
+/** A file waiting to be uploaded. */
+const PendingFile = ({ entry, uploading, onRemove }) => (
+  <li className="flex gap-3 p-3 bg-white border border-slate-200 rounded-lg">
+    <div className="relative w-24 h-20 shrink-0 rounded overflow-hidden bg-slate-200 flex items-center justify-center">
+      {entry.preview
+        ? <img src={entry.preview} alt="" className="w-full h-full object-cover" />
+        : <Film className="text-slate-400" size={28} />}
+      {entry.video && entry.duration > 0 && (
+        <span className="absolute bottom-1 left-1 bg-black/75 text-white text-xs px-1.5 rounded" dir="ltr">
+          {formatDuration(entry.duration)}
+        </span>
+      )}
+    </div>
+    <div className="min-w-0 flex-1 text-sm">
+      <p className="font-medium text-slate-700 truncate" dir="auto">{entry.file.name}</p>
+      <p className="text-slate-500">
+        {Math.max(0.1, entry.file.size / 1024 / 1024).toFixed(1)}MB
+        {entry.status === 'checking' && ' · בודק את הסרטון...'}
+        {entry.status === 'compressing' && ` · מכווץ ${Math.floor(entry.progress * 100)}%`}
+        {entry.status === 'uploading' && (entry.retrying ? ' · החיבור נקטע, מנסה להמשיך...' : ` · מעלה ${Math.floor(entry.progress * 100)}%`)}
+        {entry.status === 'done' && ' · הועלה'}
+      </p>
+      {(entry.status === 'uploading' || entry.status === 'compressing') && (
+        <div
+          role="progressbar"
+          aria-label={`${entry.status === 'compressing' ? 'כיווץ' : 'העלאת'} ${entry.file.name}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.floor(entry.progress * 100)}
+          className="mt-1 w-full bg-slate-200 rounded-full h-2"
+        >
+          <div className="bg-primary-600 h-2 rounded-full transition-all" style={{ width: `${entry.progress * 100}%` }} />
+        </div>
+      )}
+      {entry.error && <p className="text-red-700 mt-1">{entry.error}</p>}
+      {entry.warning && !entry.error && <p className="text-amber-800 mt-1">{entry.warning}</p>}
+    </div>
+    {!uploading && <IconButton label={`הסר את ${entry.file.name}`} icon={X} onClick={onRemove} />}
+  </li>
+)
+
+const EditForm = ({ item, disabled, onSave, onCancel }) => {
+  const [data, setData] = useState({
+    title: item.title || '',
+    description: item.description || '',
+    category: item.category || '',
+    tags: Array.isArray(item.tags) ? item.tags.join(', ') : ''
+  })
+  const change = (field) => (event) => setData({ ...data, [field]: event.target.value })
+
+  return (
+    <form
+      className="p-3 space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        onSave({
+          title: data.title.trim(),
+          description: data.description.trim(),
+          category: data.category,
+          tags: parseTags(data.tags)
+        })
+      }}
+    >
+      <input className="input-field text-sm" aria-label="כותרת" placeholder="כותרת" value={data.title} onChange={change('title')} autoFocus />
+      <select className="input-field text-sm" aria-label="קטגוריה" value={data.category} onChange={change('category')}>
+        <CategoryOptions current={data.category} />
+      </select>
+      <input className="input-field text-sm" aria-label="תגיות" placeholder="תגיות, מופרדות בפסיק" value={data.tags} onChange={change('tags')} />
+      <textarea className="input-field text-sm" aria-label="תיאור" placeholder="תיאור" rows="2" value={data.description} onChange={change('description')} />
+      <div className="flex gap-2">
+        <button type="submit" disabled={disabled} className="flex-1 min-h-11 bg-green-700 hover:bg-green-800 text-white rounded flex items-center justify-center gap-1 disabled:opacity-50">
+          <Check size={16} />
+          שמור
+        </button>
+        <button type="button" onClick={onCancel} disabled={disabled} className="flex-1 min-h-11 bg-slate-600 hover:bg-slate-700 text-white rounded flex items-center justify-center gap-1 disabled:opacity-50">
+          <X size={16} />
+          ביטול
+        </button>
+      </div>
+    </form>
+  )
+}
+
+const RenameForm = ({ album, disabled, onSave, onCancel }) => {
+  const [title, setTitle] = useState(album.title)
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2 p-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (title.trim()) onSave(title.trim())
+      }}
+    >
+      <input className="input-field flex-1 min-w-[12rem]" aria-label="שם האירוע" value={title} onChange={(event) => setTitle(event.target.value)} autoFocus />
+      <button type="submit" disabled={disabled || !title.trim()} className="min-h-11 px-4 bg-green-700 hover:bg-green-800 text-white rounded disabled:opacity-50">שמור שם</button>
+      <button type="button" onClick={onCancel} disabled={disabled} className="min-h-11 px-4 bg-slate-600 hover:bg-slate-700 text-white rounded disabled:opacity-50">ביטול</button>
+    </form>
+  )
+}
 
 const AdminGallery = () => {
   const [images, setImages] = useState([])
-  const [newImage, setNewImage] = useState({ url: '', title: '', description: '', category: '', tags: '' })
-  const [selectedFiles, setSelectedFiles] = useState([])
-  const [previewUrls, setPreviewUrls] = useState([])
-  const [uploadProgress, setUploadProgress] = useState({})
-  const [uploading, setUploading] = useState(false)
-  const [compressing, setCompressing] = useState(false)
+  // 'loading' | 'ready' | 'failed'. Only a 'ready' (live) list may be saved or cleaned up.
+  const [loadState, setLoadState] = useState('loading')
   const [saving, setSaving] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [message, setMessage] = useState(null)
+
+  const [pending, setPending] = useState([])
+  const [form, setForm] = useState(EMPTY_FORM)
+  const [uploading, setUploading] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
   const [cleaning, setCleaning] = useState(false)
-  const [message, setMessage] = useState('')
+
   const [editingId, setEditingId] = useState(null)
-  const [editData, setEditData] = useState({ title: '', description: '', category: '', tags: '' })
-  const [draggedIndex, setDraggedIndex] = useState(null)
+  const [renamingId, setRenamingId] = useState(null)
+  const [toggled, setToggled] = useState({})
+  const [draggedId, setDraggedId] = useState(null)
   const [filterCategory, setFilterCategory] = useState('הכל')
   const [filterTag, setFilterTag] = useState('')
+
   const fileInputRef = useRef(null)
+  const imagesRef = useRef([])
+  const readyRef = useRef(false)
+  const pendingRef = useRef([])
+  const saveQueue = useRef(Promise.resolve())
+  const uploadControl = useRef(null)
+  const messageTimer = useRef(null)
 
-  useEffect(() => {
-    loadImages()
-  }, [])
+  const albums = useMemo(() => groupIntoAlbums(images), [images])
+  const allTags = useMemo(
+    () => [...new Set(images.flatMap((item) => (Array.isArray(item.tags) ? item.tags : [])))].sort(),
+    [images]
+  )
 
-  const loadImages = async () => {
+  const ready = loadState === 'ready'
+  const busy = !ready || saving || cleaning
+  const filtering = filterCategory !== 'הכל' || Boolean(filterTag.trim())
+  const targetAlbum = albums.find((album) => album.id === form.album)
+  const checking = pending.some((entry) => entry.status === 'checking')
+  const uploadable = pending.filter((entry) => entry.status === 'ready')
+
+  const visibleAlbums = useMemo(() => {
+    const tagQuery = filterTag.trim().toLowerCase()
+    return albums
+      .map((album) => ({
+        album,
+        items: album.items.filter((item) =>
+          (filterCategory === 'הכל' || item.category === filterCategory) &&
+          (!tagQuery || (Array.isArray(item.tags) && item.tags.some((tag) => tag.toLowerCase().includes(tagQuery))))
+        )
+      }))
+      .filter(({ items }) => items.length > 0)
+  }, [albums, filterCategory, filterTag])
+  const visibleCount = visibleAlbums.reduce((sum, { items }) => sum + items.length, 0)
+
+  const notify = (type, text) => {
+    clearTimeout(messageTimer.current)
+    setMessage({ type, text })
+    if (type === 'success') messageTimer.current = setTimeout(() => setMessage(null), 5000)
+  }
+
+  const applyImages = (next) => {
+    imagesRef.current = next
+    setImages(next)
+  }
+
+  const applyPending = (update) => {
+    pendingRef.current = update(pendingRef.current)
+    setPending(pendingRef.current)
+  }
+  const patchPending = (key, patch) =>
+    applyPending((entries) => entries.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry)))
+
+  const load = async () => {
+    setLoadState('loading')
+    readyRef.current = false
     try {
-      console.log('📥 Loading gallery via Netlify Function...')
-      const data = await fetchFromFirebase('firebase-gallery')
-      const images = data.images || []
-      console.log('✅ Gallery loaded:', images)
-      setImages(images)
-      localStorage.setItem('gallery', JSON.stringify(images))
+      const items = await loadLiveGallery()
+      applyImages(items)
+      cacheGallery(items)
+      readyRef.current = true
+      setDirty(false)
+      setLoadState('ready')
     } catch (error) {
       console.error('❌ Error loading gallery:', error)
-      const saved = localStorage.getItem('gallery')
-      if (saved) {
-        console.log('📦 Loaded from localStorage fallback')
-        setImages(JSON.parse(saved))
-      }
+      applyImages(loadCachedGallery())
+      setLoadState('failed')
     }
   }
 
-  const compressImageToSize = async (file, maxSize, sizeName) => {
-    const options = {
-      maxSizeMB: 1,
-      maxWidthOrHeight: maxSize,
-      useWebWorker: true,
-      fileType: 'image/webp',
-      initialQuality: 0.85
+  useEffect(() => {
+    load()
+    return () => {
+      clearTimeout(messageTimer.current)
+      uploadControl.current?.abort()
+      pendingRef.current.forEach((entry) => URL.revokeObjectURL(entry.preview))
     }
-    
+  }, [])
+
+  useEffect(() => {
+    if (!dirty && !uploading) return
+    const warn = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty, uploading])
+
+  /**
+   * Applies `update` to the newest list and saves it; local state changes only once the
+   * save succeeded. Saves run one after another so none overwrites the other.
+   */
+  const commit = (update) => {
+    const run = saveQueue.current.then(async () => {
+      if (!readyRef.current) throw new UserError('הגלריה לא נטענה, ולכן אי אפשר לשמור')
+      setSaving(true)
+      try {
+        const next = update(imagesRef.current)
+        await saveGallery(next)
+        applyImages(next)
+        setDirty(false)
+      } finally {
+        setSaving(false)
+      }
+    })
+    saveQueue.current = run.catch(() => {})
+    return run
+  }
+
+  const commitOrWarn = async (update, successText) => {
     try {
-      const compressedFile = await imageCompression(file, options)
-      console.log(`🗜️ ${sizeName}: ${maxSize}px → ${(compressedFile.size / 1024).toFixed(0)}KB`)
-      return compressedFile
+      await commit(update)
+      notify('success', successText)
+      return true
     } catch (error) {
-      console.error(`Compression error (${sizeName}):`, error)
-      return file
+      console.error('❌ Error saving gallery:', error)
+      notify('error', errorText(error, 'השמירה נכשלה, ודבר לא השתנה באתר. כדאי לנסות שוב.'))
+      return false
     }
   }
 
-  const generateResponsiveImages = async (file) => {
-    const sizes = [
-      { name: 'thumb', maxSize: 400 },
-      { name: 'medium', maxSize: 800 },
-      { name: 'large', maxSize: 1600 }
-    ]
+  // ── Choosing files ──────────────────────────────────────
 
-    const results = {}
-    const originalSize = (file.size / 1024 / 1024).toFixed(2)
-    console.log(`📸 מעבד תמונה (${originalSize}MB) → 3 גרסאות...`)
-
-    for (const size of sizes) {
-      results[size.name] = await compressImageToSize(file, size.maxSize, size.name)
-    }
-
-    const totalSize = Object.values(results).reduce((sum, f) => sum + f.size, 0)
-    const savings = ((1 - totalSize / file.size) * 100).toFixed(0)
-    console.log(`✅ סה"כ: ${(totalSize / 1024 / 1024).toFixed(2)}MB (${savings}% חיסכון)`)
-
-    return results
-  }
-
-  const handleFileSelect = async (e) => {
-    const files = Array.from(e.target.files || [])
-    if (files.length === 0) return
-
-    const validFiles = []
-    const previews = []
-
-    for (const file of files) {
-      if (!file.type.startsWith('image/')) {
-        setMessage('❌ נא לבחור קבצי תמונה בלבד')
-        continue
+  const addFiles = async (fileList) => {
+    const known = new Set(pendingRef.current.map((entry) => entry.key))
+    const rejected = []
+    const added = []
+    for (const file of Array.from(fileList)) {
+      const reason = rejectReason(file)
+      const key = fileKey(file)
+      if (reason) {
+        rejected.push(`${file.name}: ${reason}`)
+      } else if (!known.has(key)) {
+        known.add(key)
+        const video = isVideoFile(file)
+        added.push({
+          key, file, video,
+          preview: video ? '' : URL.createObjectURL(file),
+          status: video ? 'checking' : 'ready',
+          progress: 0, error: '', warning: ''
+        })
       }
-      if (file.size > 10 * 1024 * 1024) {
-        setMessage('❌ גודל הקובץ חייב להיות פחות מ-10MB')
-        continue
-      }
-      validFiles.push(file)
-      
-      const reader = new FileReader()
-      const previewPromise = new Promise((resolve) => {
-        reader.onloadend = () => resolve(reader.result)
-        reader.readAsDataURL(file)
-      })
-      previews.push(previewPromise)
     }
+    if (rejected.length) notify('error', rejected.join('\n'))
+    else setMessage(null)
+    applyPending((entries) => [...entries.filter((entry) => entry.status !== 'done'), ...added])
 
-    if (validFiles.length > 0) {
-      setSelectedFiles(validFiles)
-      const resolvedPreviews = await Promise.all(previews)
-      setPreviewUrls(resolvedPreviews)
-      setMessage(`✅ נבחרו ${validFiles.length} תמונות`)
-      setTimeout(() => setMessage(''), 3000)
+    // One at a time: decoding several videos together can exhaust a phone
+    for (const { key, file } of added.filter((entry) => entry.video)) {
+      const isListed = () => pendingRef.current.some((entry) => entry.key === key)
+      if (!isListed()) continue
+      try {
+        const { duration, poster, hevc } = await prepareVideo(file)
+        if (!isListed()) continue
+        patchPending(key, {
+          status: 'ready', duration, poster, hevc, preview: URL.createObjectURL(poster.thumb)
+        })
+      } catch (error) {
+        patchPending(key, { status: 'invalid', error: errorText(error, 'לא הצלחנו לקרוא את הסרטון') })
+      }
     }
   }
 
-  const handleDragOver = (e) => {
-    e.preventDefault()
-    e.stopPropagation()
+  const removePending = (key) => {
+    applyPending((entries) => entries.filter((entry) => {
+      if (entry.key === key) URL.revokeObjectURL(entry.preview)
+      return entry.key !== key
+    }))
   }
 
-  const handleDrop = async (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const files = Array.from(e.dataTransfer.files || [])
-    if (files.length === 0) return
-
-    const validFiles = []
-    const previews = []
-
-    for (const file of files) {
-      if (!file.type.startsWith('image/')) {
-        setMessage('❌ נא לבחור קבצי תמונה בלבד')
-        continue
-      }
-      if (file.size > 10 * 1024 * 1024) {
-        setMessage('❌ גודל הקובץ חייב להיות פחות מ-10MB')
-        continue
-      }
-      validFiles.push(file)
-      
-      const reader = new FileReader()
-      const previewPromise = new Promise((resolve) => {
-        reader.onloadend = () => resolve(reader.result)
-        reader.readAsDataURL(file)
-      })
-      previews.push(previewPromise)
-    }
-
-    if (validFiles.length > 0) {
-      setSelectedFiles(validFiles)
-      const resolvedPreviews = await Promise.all(previews)
-      setPreviewUrls(resolvedPreviews)
-      setMessage(`✅ נבחרו ${validFiles.length} תמונות`)
-      setTimeout(() => setMessage(''), 3000)
-    }
+  const handleDrop = (event) => {
+    event.preventDefault()
+    setDragOver(false)
+    if (ready && !uploading) addFiles(event.dataTransfer.files)
   }
 
-  const handleUploadImages = async () => {
-    if (selectedFiles.length === 0) {
-      setMessage('❌ נא לבחור תמונות להעלאה')
-      return
-    }
-    if (!newImage.title && selectedFiles.length === 1) {
-      setMessage('❌ נא למלא כותרת לתמונה')
+  // ── Uploading ───────────────────────────────────────────
+
+  const handleUpload = async () => {
+    const albumTitle = form.albumTitle.trim()
+    const title = pending.length === 1 ? form.title.trim() : ''
+    if (!targetAlbum && !albumTitle && !title) {
+      notify('error', pending.length === 1
+        ? 'כדאי לכתוב שם אירוע או כותרת, כדי שהמבקרים ידעו במה מדובר'
+        : 'צריך לכתוב שם אירוע, כדי שהמבקרים ידעו במה מדובר')
       return
     }
 
     setUploading(true)
-    setCompressing(true)
-    const progressMap = {}
+    setMessage(null)
+    const control = new AbortController()
+    uploadControl.current = control
+    const baseId = Date.now()
+    const uploaded = []
+    const warnings = []
+    let failed = 0
 
-    try {
-      const uploadedImages = []
-
-      for (let i = 0; i < selectedFiles.length; i++) {
-        const file = selectedFiles[i]
-        const fileId = `file_${i}`
-        
-        progressMap[fileId] = 0
-        setUploadProgress({...progressMap})
-
-        const responsiveImages = await generateResponsiveImages(file)
-        setCompressing(false)
-        
-        const timestamp = Date.now() + i
-        const baseFileName = file.name.replace(/\.[^/.]+$/, '').replace(/[^a-zA-Z0-9._-]/g, '_')
-        const urls = {}
-        const storagePaths = {}
-
-        // העלאת 3 הגרסאות דרך Netlify Function
-        const sizeNames = Object.keys(responsiveImages)
-        for (let s = 0; s < sizeNames.length; s++) {
-          const sizeName = sizeNames[s]
-          const compressedFile = responsiveImages[sizeName]
-          const fileName = `${timestamp}_${baseFileName}_${sizeName}.webp`
-
-          // המר ל-base64
-          const base64 = await new Promise((resolve) => {
-            const reader = new FileReader()
-            reader.onloadend = () => resolve(reader.result)
-            reader.readAsDataURL(compressedFile)
-          })
-
-          // עדכן progress
-          progressMap[fileId] = (s / sizeNames.length) * 100
-          setUploadProgress({...progressMap})
-
-          const result = await galleryFunction({
-            action: 'upload',
-            fileData: base64,
-            fileName,
-            contentType: 'image/webp'
-          })
-
-          urls[sizeName] = result.url
-          storagePaths[sizeName] = result.storagePath
-
-          progressMap[fileId] = ((s + 1) / sizeNames.length) * 100
-          setUploadProgress({...progressMap})
-        }
-
-        const imageToAdd = {
-          id: timestamp,
-          urls: urls,
-          storagePaths: storagePaths,
-          title: selectedFiles.length === 1 ? newImage.title : `תמונה ${i + 1}`,
-          description: selectedFiles.length === 1 ? newImage.description : '',
-          category: newImage.category || 'אחר',
-          tags: newImage.tags ? newImage.tags.split(',').map(t => t.trim()).filter(t => t) : [],
+    for (const [index, entry] of uploadable.entries()) {
+      if (control.signal.aborted) break
+      patchPending(entry.key, { status: 'uploading', progress: 0, error: '', warning: '', retrying: false })
+      try {
+        const files = await uploadMedia(entry, {
+          id: baseId + index,
+          signal: control.signal,
+          onCompress: (progress) => patchPending(entry.key, { status: 'compressing', progress }),
+          onWarning: (warning) => {
+            patchPending(entry.key, { warning })
+            warnings.push(`${entry.file.name}: ${warning}`)
+          },
+          onProgress: (progress) => patchPending(entry.key, { status: 'uploading', progress, retrying: false }),
+          onRetry: () => patchPending(entry.key, { retrying: true })
+        })
+        uploaded.push({
+          id: baseId + index,
+          ...(entry.video ? { type: 'video', duration: entry.duration } : {}),
+          ...files,
+          title,
+          description: uploaded.length === 0 ? form.description.trim() : '',
+          category: form.category || targetAlbum?.category || 'אחר',
+          tags: parseTags(form.tags),
           uploadedAt: new Date().toISOString()
+        })
+        patchPending(entry.key, { status: 'done', progress: 1 })
+      } catch (error) {
+        const cancelled = control.signal.aborted
+        if (!cancelled) {
+          console.error('Upload failed:', entry.file.name, error)
+          failed++
         }
-
-        uploadedImages.push(imageToAdd)
-        console.log(`✅ תמונה ${i + 1} הועלתה בהצלחה עם 3 גרסאות`)
+        patchPending(entry.key, {
+          status: 'ready',
+          error: cancelled ? '' : errorText(error, 'ההעלאה נכשלה. אפשר לנסות שוב.')
+        })
       }
-
-      const updatedImages = [...images, ...uploadedImages]
-      setImages(updatedImages)
-      
-      // שמירה אוטומטית ל-Firestore מיד אחרי העלאה
-      try {
-        await saveToFirebase('firebase-gallery', { images: updatedImages })
-        console.log('💾 תמונות נשמרו אוטומטית ל-Firestore')
-      } catch (saveError) {
-        console.error('❌ שגיאה בשמירה אוטומטית:', saveError)
-        setMessage('⚠️ התמונות הועלו אבל לא נשמרו - לחץ "שמור שינויים"')
-        setTimeout(() => setMessage(''), 5000)
-        return
-      }
-      
-      setNewImage({ url: '', title: '', description: '', category: '', tags: '' })
-      setSelectedFiles([])
-      setPreviewUrls([])
-      setUploadProgress({})
-      setUploading(false)
-      setMessage(`✅ ${uploadedImages.length} תמונות הועלו ונשמרו בהצלחה!`)
-      setTimeout(() => setMessage(''), 3000)
-      
-      if (fileInputRef.current) {
-        fileInputRef.current.value = ''
-      }
-    } catch (error) {
-      console.error('Error uploading images:', error)
-      setMessage('❌ שגיאה בהעלאת התמונות')
-      setUploading(false)
-      setCompressing(false)
     }
+
+    const cancelled = control.signal.aborted
+    if (uploaded.length > 0) {
+      const existingId = targetAlbum && albumIdOf(targetAlbum)
+      const album = existingId || newAlbumId()
+      const name = targetAlbum
+        ? targetAlbum.items.find((item) => item.albumTitle?.trim())?.albumTitle || (existingId ? '' : targetAlbum.title)
+        : albumTitle
+      const fields = { album, ...(name ? { albumTitle: name } : {}) }
+      const addUploaded = (items) => [
+        ...(targetAlbum && !existingId ? assignAlbum(items, targetAlbum.items, fields) : items),
+        ...uploaded.map((item) => ({ ...item, ...fields }))
+      ]
+
+      try {
+        await commit(addUploaded)
+        if (cancelled) notify('info', `ההעלאה נעצרה. נשמרו בגלריה: ${countFiles(uploaded.length)}.`)
+        else if (failed) notify('warning', `נשמרו בגלריה: ${countFiles(uploaded.length)}. לא הועלו: ${countFiles(failed)}, ואפשר לנסות שוב.`)
+        else if (warnings.length) notify('warning', [`ההעלאה הושלמה: ${countFiles(uploaded.length)}`, ...warnings].join('\n'))
+        else notify('success', `ההעלאה הושלמה: ${countFiles(uploaded.length)}`)
+      } catch (error) {
+        console.error('❌ Error saving after upload:', error)
+        applyImages(addUploaded(imagesRef.current))
+        setDirty(true)
+        notify('error', 'הקבצים הועלו, אבל הרשימה לא נשמרה. לחצו על "שמור שינויים" לפני שעוזבים את הדף.')
+      }
+
+      applyPending((entries) => entries.filter((entry) => {
+        if (entry.status === 'done') URL.revokeObjectURL(entry.preview)
+        return entry.status !== 'done'
+      }))
+      // What is left goes to the same album on the next try
+      setForm(pendingRef.current.length
+        ? { ...form, album: `album-${album}`, albumTitle: '', title: '', description: '' }
+        : EMPTY_FORM)
+      setToggled((current) => ({ ...current, [`album-${album}`]: true }))
+    } else {
+      notify(cancelled ? 'info' : 'error', cancelled ? 'ההעלאה בוטלה' : 'ההעלאה נכשלה. אפשר לנסות שוב.')
+    }
+    uploadControl.current = null
+    setUploading(false)
   }
 
-  const handleDeleteImage = async (id) => {
-    if (!confirm('האם אתה בטוח שברצונך למחוק תמונה זו?')) {
-      return
-    }
+  // ── Changing items ──────────────────────────────────────
 
-    try {
-      const imageToDelete = images.find(img => img.id === id)
-      
-      // מחיקת כל 3 הגרסאות דרך Netlify Function
-      if (imageToDelete?.storagePaths) {
-        for (const [sizeName, path] of Object.entries(imageToDelete.storagePaths)) {
-          try {
-            await galleryFunction({ action: 'delete', storagePath: path })
-            console.log(`🗑️ נמחק: ${sizeName}`)
-          } catch (err) {
-            console.warn(`Failed to delete ${sizeName}:`, err)
-          }
-        }
-      } else if (imageToDelete?.storagePath) {
-        // תמיכה לאחור בתמונות ישנות
-        try {
-          await galleryFunction({ action: 'delete', storagePath: imageToDelete.storagePath })
-        } catch (err) {
-          console.warn('Failed to delete old-format image:', err)
-        }
-      }
-      
-      const updatedImages = images.filter(img => img.id !== id)
-      setImages(updatedImages)
-      
-      // בדוק ונקה רשומות שבורות אוטומטית
-      const brokenImages = []
-      for (const image of updatedImages) {
-        let isBroken = false
-        
-        if (image.storagePaths) {
-          try {
-            const thumbRef = ref(storage, image.storagePaths.thumb)
-            await getMetadata(thumbRef)
-          } catch (err) {
-            isBroken = true
-          }
-        } else if (image.storagePath) {
-          try {
-            const fileRef = ref(storage, image.storagePath)
-            await getMetadata(fileRef)
-          } catch (err) {
-            isBroken = true
-          }
-        } else {
-          isBroken = true
-        }
-        
-        if (isBroken) {
-          brokenImages.push(image)
-        }
-      }
-      
-      // אם נמצאו רשומות שבורות, נקה אותן
-      let finalImages = updatedImages
-      if (brokenImages.length > 0) {
-        console.log(`🧹 נמצאו ${brokenImages.length} רשומות שבורות נוספות, מנקה...`)
-        finalImages = updatedImages.filter(img => 
-          !brokenImages.find(broken => broken.id === img.id)
-        )
-        setImages(finalImages)
-      }
-      
-      // שמירה אוטומטית ל-Firestore
-      try {
-        await saveToFirebase('firebase-gallery', { images: finalImages })
-        localStorage.setItem('gallery', JSON.stringify(finalImages))
-        console.log('💾 מחיקה נשמרה ל-Firestore')
-        
-        if (brokenImages.length > 0) {
-          setMessage(`✅ תמונה נמחקה + ${brokenImages.length} רשומות שבורות נוקו!`)
-        } else {
-          setMessage('✅ תמונה נמחקה ונשמרה בהצלחה!')
-        }
-      } catch (saveError) {
-        console.error('❌ שגיאה בשמירה אחרי מחיקה:', saveError)
-        setMessage('⚠️ התמונה נמחקה מ-Storage אבל לא מ-Firestore - לחץ "שמור שינויים"')
-        setTimeout(() => setMessage(''), 5000)
-        return
-      }
-      
-      setTimeout(() => setMessage(''), 3000)
-    } catch (error) {
-      console.error('Error deleting image:', error)
-      setMessage('❌ שגיאה במחיקת התמונה')
-    }
+  const handleDelete = async (item) => {
+    if (!confirm(isVideo(item) ? 'למחוק את הסרטון?' : 'למחוק את התמונה?')) return
+    // List first, files second: a failed save must not leave an item without its files
+    const saved = await commitOrWarn((items) => items.filter(({ id }) => id !== item.id), 'נמחק מהגלריה')
+    if (!saved) return
+    const left = await deleteFiles(storagePathsOf(item))
+    if (left) notify('warning', 'הפריט הוסר מהגלריה, אבל חלק מהקבצים נשארו באחסון. אפשר להסיר אותם ב"בדיקת אחסון".')
   }
 
-  const handleCleanupOrphanedFiles = async () => {
-    if (!confirm('האם לחפש ולמחוק קבצים יתומים ב-Storage?\n\nקבצים יתומים = קבצים שהועלו אבל לא נשמרו ב-Firestore.')) {
-      return
-    }
+  const handleSaveEdit = async (id, changes) => {
+    const saved = await commitOrWarn(
+      (items) => pinBatch(items, id).map((item) => (item.id === id ? { ...item, ...changes } : item)),
+      'השינויים נשמרו'
+    )
+    if (saved) setEditingId(null)
+  }
 
+  const handleRename = async (album, albumTitle) => {
+    const id = albumIdOf(album) || newAlbumId()
+    const saved = await commitOrWarn(
+      (items) => assignAlbum(items, album.items, { album: id, albumTitle }),
+      'שם האירוע נשמר'
+    )
+    if (!saved) return
+    setRenamingId(null)
+    setToggled((current) => ({ ...current, [`album-${id}`]: true }))
+    setForm((current) => (current.album === album.id ? { ...current, album: `album-${id}` } : current))
+  }
+
+  /** Moves an item to the place of another one, by id so filters cannot confuse it. */
+  const moveItem = (id, targetId) => {
+    if (busy || id === targetId) return
+    const next = [...imagesRef.current]
+    const from = next.findIndex((item) => item.id === id)
+    const to = next.findIndex((item) => item.id === targetId)
+    if (from < 0 || to < 0) return
+    next.splice(to, 0, ...next.splice(from, 1))
+    applyImages(next)
+    setDirty(true)
+  }
+
+  // ── Storage check ───────────────────────────────────────
+
+  const handleStorageCheck = async () => {
     setCleaning(true)
-    setMessage('🔍 מחפש קבצים יתומים...')
-
+    notify('info', 'בודק את האחסון...')
     try {
-      // 1. צור סט של כל ה-paths הרשומים
-      const registeredPaths = new Set()
-      images.forEach(image => {
-        if (image.storagePaths) {
-          Object.values(image.storagePaths).forEach(path => {
-            registeredPaths.add(path)
-          })
-        } else if (image.storagePath) {
-          registeredPaths.add(image.storagePath)
-        }
-      })
+      // Judge by the live list as well as this screen: a file used by either one stays
+      const live = await loadLiveGallery()
+      if (live.length === 0) {
+        notify('warning', 'הגלריה באתר ריקה, ולכן לא מוחקים קבצים באופן אוטומטי.')
+        return
+      }
+      const { total, orphans, broken: missing } = await inspectStorage([...live, ...imagesRef.current])
+      const brokenIds = new Set(missing.map((item) => item.id))
 
-      // 2. רשום את כל הקבצים ב-Storage דרך Netlify Function
-      const listResult = await galleryFunction({ action: 'list' })
-      const allPaths = listResult.paths || []
-
-      // 3. מצא קבצים יתומים
-      const orphanedFiles = allPaths.filter(path => !registeredPaths.has(path))
-
-      if (orphanedFiles.length === 0) {
-        setMessage('✅ לא נמצאו קבצים יתומים! הכל נקי.')
-        setTimeout(() => setMessage(''), 3000)
-        setCleaning(false)
+      if (!orphans.length && !brokenIds.size) {
+        notify('success', 'האחסון תקין, אין מה לנקות')
         return
       }
 
-      // 4. מחק קבצים יתומים דרך Netlify Function
-      setMessage(`🗑️ נמצאו ${orphanedFiles.length} קבצים יתומים, מוחק...`)
-      
-      let deleted = 0
-      for (const storagePath of orphanedFiles) {
-        try {
-          await galleryFunction({ action: 'delete', storagePath })
-          console.log(`✅ נמחק: ${storagePath}`)
-          deleted++
-        } catch (error) {
-          console.error(`❌ שגיאה במחיקת ${storagePath}:`, error.message)
-        }
+      const done = []
+      if (brokenIds.size && confirm(`פריטים בגלריה שהקבצים שלהם חסרים: ${brokenIds.size}. להסיר מהגלריה?`)) {
+        await commit((items) => items.filter((item) => !brokenIds.has(item.id)))
+        done.push(`פריטים שהוסרו: ${brokenIds.size}`)
       }
-
-      const savedSpace = (deleted * 0.2).toFixed(2)
-      setMessage(`✅ נמחקו ${deleted} מתוך ${orphanedFiles.length} קבצים יתומים! חיסכון: ~${savedSpace}MB`)
-      setTimeout(() => setMessage(''), 5000)
+      if (orphans.length && confirm(`קבצים באחסון שאינם בשימוש בגלריה: ${orphans.length} מתוך ${total}. למחוק לצמיתות?`)) {
+        const left = await deleteFiles(orphans)
+        done.push(`קבצים מיותרים שנמחקו: ${orphans.length - left} מתוך ${orphans.length}`)
+      }
+      notify('success', done.join('\n') || 'לא בוצע שינוי')
     } catch (error) {
-      console.error('Error cleaning orphaned files:', error)
-      setMessage('❌ שגיאה בניקוי קבצים יתומים')
-      setTimeout(() => setMessage(''), 3000)
+      console.error('Storage check failed:', error)
+      notify('error', errorText(error, 'בדיקת האחסון נכשלה. כדאי לנסות שוב.'))
     } finally {
       setCleaning(false)
     }
   }
 
-  const handleEditImage = (image) => {
-    setEditingId(image.id)
-    setEditData({ 
-      title: image.title, 
-      description: image.description || '',
-      category: image.category || 'אחר',
-      tags: Array.isArray(image.tags) ? image.tags.join(', ') : ''
-    })
-  }
+  const handleSave = () => commitOrWarn((items) => items, 'הגלריה נשמרה')
 
-  const handleSaveEdit = () => {
-    const updatedImages = images.map(img => 
-      img.id === editingId 
-        ? { 
-            ...img, 
-            title: editData.title, 
-            description: editData.description,
-            category: editData.category,
-            tags: editData.tags ? editData.tags.split(',').map(t => t.trim()).filter(t => t) : []
-          }
-        : img
-    )
-    setImages(updatedImages)
-    setEditingId(null)
-    setEditData({ title: '', description: '', category: '', tags: '' })
-    setMessage('✅ התמונה עודכנה בהצלחה!')
-    setTimeout(() => setMessage(''), 3000)
-  }
-
-  const handleCancelEdit = () => {
-    setEditingId(null)
-    setEditData({ title: '', description: '', category: '', tags: '' })
-  }
-
-  const getFilteredImages = () => {
-    let filtered = images
-    
-    if (filterCategory !== 'הכל') {
-      filtered = filtered.filter(img => img.category === filterCategory)
-    }
-    
-    if (filterTag) {
-      filtered = filtered.filter(img => 
-        Array.isArray(img.tags) && img.tags.some(tag => 
-          tag.toLowerCase().includes(filterTag.toLowerCase())
-        )
-      )
-    }
-    
-    return filtered
-  }
-
-  const getAllTags = () => {
-    const tagsSet = new Set()
-    images.forEach(img => {
-      if (Array.isArray(img.tags)) {
-        img.tags.forEach(tag => tagsSet.add(tag))
-      }
-    })
-    return Array.from(tagsSet).sort()
-  }
-
-  const handleDragStart = (index) => {
-    setDraggedIndex(index)
-  }
-
-  const handleDragEnter = (index) => {
-    if (draggedIndex === null || draggedIndex === index) return
-    
-    const newImages = [...images]
-    const draggedImage = newImages[draggedIndex]
-    newImages.splice(draggedIndex, 1)
-    newImages.splice(index, 0, draggedImage)
-    
-    setImages(newImages)
-    setDraggedIndex(index)
-  }
-
-  const handleDragEnd = () => {
-    setDraggedIndex(null)
-  }
-
-  const handleSave = async () => {
-    setSaving(true)
-    console.log('💾 Saving gallery via Netlify Function...', images)
-    
-    try {
-      await saveToFirebase('firebase-gallery', { images })
-      
-      localStorage.setItem('gallery', JSON.stringify(images))
-      setMessage('✅ הגלריה נשמרה בהצלחה!')
-      console.log('✅ Gallery saved successfully')
-      
-      setTimeout(() => setMessage(''), 3000)
-    } catch (error) {
-      console.error('❌ Error saving gallery:', error)
-      setMessage('שגיאה בשמירת הגלריה: ' + error.message)
-    } finally {
-      setSaving(false)
-    }
-  }
+  const isOpen = (album, index) => filtering || (toggled[album.id] ?? index === 0)
 
   return (
-    <div className="space-y-6 animate-fade-in overflow-x-hidden max-w-full">
-      <div className="card overflow-x-hidden">
-        <div className="flex items-center justify-between mb-6">
+    <div className="space-y-6 animate-fade-in max-w-full">
+      <div className="card !p-4 sm:!p-8">
+        <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <h2 className="text-2xl font-bold text-slate-800 flex items-center gap-3">
             <Image className="text-primary-600" size={32} />
             ניהול גלריה
           </h2>
           <button
+            type="button"
             onClick={handleSave}
-            disabled={saving}
+            disabled={busy || uploading || !dirty}
             className="btn-primary disabled:opacity-50 flex items-center gap-2"
           >
             <Save size={18} />
@@ -570,362 +589,295 @@ const AdminGallery = () => {
           </button>
         </div>
 
-        {message && (
-          <div className="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg text-green-800">
-            {message}
+        {loadState === 'failed' && (
+          <div className="mb-6">
+            <Message type="error">
+              <p className="font-bold flex items-center gap-2"><AlertTriangle size={18} /> הגלריה לא נטענה מהאתר</p>
+              <p className="mt-1">
+                {images.length > 0 ? 'מוצג עותק ישן שנשמר בדפדפן. ' : ''}
+                כדי לא לדרוס את הגלריה הקיימת, אי אפשר להעלות או לשנות עד שהיא תיטען.
+              </p>
+              <button type="button" onClick={load} className="mt-3 min-h-11 px-4 bg-red-700 hover:bg-red-800 text-white rounded inline-flex items-center gap-2">
+                <RefreshCw size={16} />
+                נסה שוב
+              </button>
+            </Message>
           </div>
         )}
 
-        {/* Add New Image */}
-        <div className="mb-8 p-6 bg-slate-50 rounded-lg">
-          <h3 className="text-lg font-bold text-slate-800 mb-4">הוסף תמונה חדשה</h3>
-          <div className="space-y-4">
-            {/* Drag & Drop Zone */}
-            <div
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
+        {/* Upload */}
+        <section className="mb-8 p-4 sm:p-6 bg-slate-50 rounded-lg">
+          <h3 className="text-lg font-bold text-slate-800 mb-4">הוספת תמונות וסרטונים</h3>
+          <fieldset disabled={!ready || uploading} className="space-y-4 min-w-0">
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="border-2 border-dashed border-slate-300 rounded-lg p-8 text-center cursor-pointer hover:border-primary-500 hover:bg-slate-100 transition-colors"
+              onDragOver={(event) => {
+                event.preventDefault()
+                setDragOver(true)
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={handleDrop}
+              className={`w-full border-2 border-dashed rounded-lg p-6 text-center transition-colors disabled:opacity-50 ${dragOver ? 'border-primary-600 bg-primary-50' : 'border-slate-300 hover:border-primary-500 hover:bg-slate-100'}`}
             >
-              {previewUrls.length > 0 ? (
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                  {previewUrls.map((url, index) => (
-                    <div key={index} className="relative">
-                      <img
-                        src={url}
-                        alt={`Preview ${index + 1}`}
-                        className="w-full h-32 object-cover rounded-lg"
-                      />
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          const newFiles = selectedFiles.filter((_, i) => i !== index)
-                          const newPreviews = previewUrls.filter((_, i) => i !== index)
-                          setSelectedFiles(newFiles)
-                          setPreviewUrls(newPreviews)
-                          if (newFiles.length === 0 && fileInputRef.current) {
-                            fileInputRef.current.value = ''
-                          }
-                        }}
-                        className="absolute top-1 left-1 bg-red-500 text-white p-1 rounded-full hover:bg-red-600"
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div>
-                  <Upload className="mx-auto mb-3 text-slate-400" size={48} />
-                  <p className="text-slate-600 font-medium mb-1">
-                    לחץ לבחירת תמונות או גרור תמונות לכאן
-                  </p>
-                  <p className="text-sm text-slate-500">
-                    ניתן לבחור מספר תמונות בבת אחת • קבצים מותרים: JPG, PNG, GIF (עד 10MB)
-                  </p>
-                  <p className="text-xs text-slate-400 mt-2">
-                    🗜️ כל תמונה תיווצר ב-3 גרסאות (400px, 800px, 1600px) בפורמט WebP
-                  </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    📱 מובייל יקבל גרסה קטנה • 💻 דסקטופ יקבל גרסה גדולה
-                  </p>
-                </div>
-              )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                multiple
-                onChange={handleFileSelect}
-                className="hidden"
-              />
-            </div>
+              <Upload className="mx-auto mb-2 text-slate-400" size={36} />
+              <span className="block text-slate-700 font-medium">בחרו תמונות וסרטונים, או גררו אותם לכאן</span>
+              <span className="block text-sm text-slate-500 mt-1">תמונות עד 10MB · סרטונים עד 5 דקות, והם מכווצים אוטומטית</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*,video/mp4,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm"
+              multiple
+              aria-label="בחירת תמונות וסרטונים"
+              onChange={(event) => {
+                addFiles(event.target.files)
+                event.target.value = ''
+              }}
+              className="hidden"
+            />
 
-            {/* Compression & Upload Progress */}
-            {compressing && (
-              <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg text-blue-800 text-center">
-                <div className="flex items-center justify-center gap-2">
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-800"></div>
-                  <span>🗜️ דוחס תמונות...</span>
-                </div>
-              </div>
-            )}
-            {uploading && !compressing && (
-              <div className="space-y-2">
-                {Object.entries(uploadProgress).map(([fileId, progress]) => (
-                  <div key={fileId}>
-                    <div className="flex justify-between text-sm text-slate-600 mb-1">
-                      <span>מעלה תמונה {fileId.replace('file_', parseInt(fileId.replace('file_', '')) + 1)}...</span>
-                      <span>{Math.round(progress)}%</span>
-                    </div>
-                    <div className="w-full bg-slate-200 rounded-full h-2">
-                      <div
-                        className="bg-primary-600 h-2 rounded-full transition-all duration-300"
-                        style={{ width: `${progress}%` }}
-                      ></div>
-                    </div>
-                  </div>
+            {pending.length > 0 && (
+              <ul className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {pending.map((entry) => (
+                  <PendingFile key={entry.key} entry={entry} uploading={uploading} onRemove={() => removePending(entry.key)} />
                 ))}
-              </div>
+              </ul>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-slate-700 font-medium mb-2">
-                  כותרת {selectedFiles.length === 1 && '*'}
-                </label>
-                <input
-                  type="text"
-                  value={newImage.title}
-                  onChange={(e) => setNewImage({ ...newImage, title: e.target.value })}
-                  className="input-field"
-                  placeholder={selectedFiles.length > 1 ? 'אופציונלי להעלאה מרובה' : 'כותרת התמונה'}
-                  disabled={uploading}
-                />
-                {selectedFiles.length > 1 && (
-                  <p className="text-xs text-slate-500 mt-1">כותרות אוטומטיות: "תמונה 1", "תמונה 2"...</p>
-                )}
-              </div>
-              <div>
-                <label className="block text-slate-700 font-medium mb-2 flex items-center gap-2">
-                  <Tag size={16} />
-                  קטגוריה
-                </label>
-                <select
-                  value={newImage.category}
-                  onChange={(e) => setNewImage({ ...newImage, category: e.target.value })}
-                  className="input-field"
-                  disabled={uploading}
-                >
-                  <option value="">בחר קטגוריה...</option>
-                  {CATEGORIES.map(cat => (
-                    <option key={cat} value={cat}>{cat}</option>
+              <Field label="לאן להוסיף" icon={FolderOpen}>
+                <select className="input-field" value={targetAlbum ? form.album : NEW_ALBUM} onChange={(event) => setForm({ ...form, album: event.target.value })}>
+                  <option value={NEW_ALBUM}>אירוע חדש</option>
+                  {albums.map((album) => (
+                    <option key={album.id} value={album.id}>{album.title} ({formatCounts(album)})</option>
                   ))}
                 </select>
-              </div>
+              </Field>
+              {!targetAlbum && (
+                <Field label="שם האירוע" hint="השם שהמבקרים יראו מעל כל התמונות והסרטונים שמועלים עכשיו">
+                  <input type="text" className="input-field" placeholder="לדוגמה: הכנסת ספר תורה" value={form.albumTitle} onChange={(event) => setForm({ ...form, albumTitle: event.target.value })} />
+                </Field>
+              )}
+              {pending.length === 1 && (
+                <Field label="כותרת (לא חובה)">
+                  <input type="text" className="input-field" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
+                </Field>
+              )}
+              <Field label="קטגוריה" icon={Tag}>
+                <select className="input-field" value={form.category} onChange={(event) => setForm({ ...form, category: event.target.value })}>
+                  <CategoryOptions />
+                </select>
+              </Field>
+              <Field label="תגיות" icon={Tag} hint="מופרדות בפסיק">
+                <input type="text" className="input-field" placeholder="לדוגמה: שבת, חנוכה, שיעור" value={form.tags} onChange={(event) => setForm({ ...form, tags: event.target.value })} />
+              </Field>
             </div>
-            <div>
-              <label className="block text-slate-700 font-medium mb-2">
-                תיאור
-              </label>
-              <textarea
-                value={newImage.description}
-                onChange={(e) => setNewImage({ ...newImage, description: e.target.value })}
-                className="input-field"
-                placeholder="תיאור קצר של התמונה"
-                rows="2"
-                disabled={uploading}
-              />
-            </div>
-            <div>
-              <label className="block text-slate-700 font-medium mb-2 flex items-center gap-2">
-                <Tag size={16} />
-                תגיות (מופרדות בפסיק)
-              </label>
-              <input
-                type="text"
-                value={newImage.tags}
-                onChange={(e) => setNewImage({ ...newImage, tags: e.target.value })}
-                className="input-field"
-                placeholder="לדוגמה: שבת, חנוכה, שיעור"
-                disabled={uploading}
-              />
-              <p className="text-xs text-slate-500 mt-1">תגיות עוזרות לסנן ולמצוא תמונות בקלות</p>
-            </div>
+            <Field label="תיאור (לא חובה)">
+              <textarea className="input-field" rows="2" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} />
+            </Field>
+          </fieldset>
+
+          <div className="flex flex-wrap items-center gap-3 mt-4">
             <button
-              onClick={handleUploadImages}
-              disabled={selectedFiles.length === 0 || uploading}
+              type="button"
+              onClick={handleUpload}
+              disabled={busy || uploading || checking || uploadable.length === 0}
               className="btn-secondary flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Upload size={18} />
-              {uploading ? 'מעלה...' : compressing ? 'דוחס...' : `העלה ${selectedFiles.length > 0 ? selectedFiles.length : ''} תמונות`}
+              {uploading ? 'מעלה...' : checking ? 'בודק סרטונים...' : uploadable.length ? `העלה ${countFiles(uploadable.length)}` : 'העלה'}
             </button>
+            {uploading && (
+              <>
+                <button type="button" onClick={() => uploadControl.current?.abort()} className="min-h-11 px-4 border border-red-300 text-red-700 hover:bg-red-50 rounded">
+                  בטל העלאה
+                </button>
+                <span className="text-sm text-slate-600">יש להשאיר את הדף פתוח עד לסיום</span>
+              </>
+            )}
           </div>
-        </div>
+        </section>
 
         {/* Filters */}
         {images.length > 0 && (
-          <div className="mb-6 p-4 bg-slate-50 rounded-lg">
-            <div className="flex items-center gap-2 mb-3">
+          <section className="mb-6 p-4 bg-slate-50 rounded-lg">
+            <h3 className="font-bold text-slate-800 flex items-center gap-2 mb-3">
               <Filter size={18} className="text-slate-600" />
-              <h3 className="font-bold text-slate-800">סינון תמונות</h3>
-            </div>
+              סינון
+            </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-slate-700 text-sm font-medium mb-2">
-                  לפי קטגוריה
-                </label>
-                <select
-                  value={filterCategory}
-                  onChange={(e) => setFilterCategory(e.target.value)}
-                  className="input-field"
-                >
+              <Field label="לפי קטגוריה">
+                <select value={filterCategory} onChange={(event) => setFilterCategory(event.target.value)} className="input-field">
                   <option value="הכל">הכל ({images.length})</option>
-                  {CATEGORIES.map(cat => {
-                    const count = images.filter(img => img.category === cat).length
-                    return count > 0 ? (
-                      <option key={cat} value={cat}>{cat} ({count})</option>
-                    ) : null
+                  {CATEGORIES.map((category) => {
+                    const count = images.filter((item) => item.category === category).length
+                    return count > 0 && <option key={category} value={category}>{category} ({count})</option>
                   })}
                 </select>
-              </div>
-              <div>
-                <label className="block text-slate-700 text-sm font-medium mb-2">
-                  לפי תגית
-                </label>
-                <input
-                  type="text"
-                  value={filterTag}
-                  onChange={(e) => setFilterTag(e.target.value)}
-                  className="input-field"
-                  placeholder="חפש תגית..."
-                />
-                {getAllTags().length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2">
-                    {getAllTags().slice(0, 10).map(tag => (
-                      <button
-                        key={tag}
-                        onClick={() => setFilterTag(tag)}
-                        className="text-xs px-2 py-1 bg-primary-100 text-primary-700 rounded hover:bg-primary-200 transition-colors"
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              </Field>
+              <Field label="לפי תגית">
+                <input type="text" list="gallery-tags" value={filterTag} onChange={(event) => setFilterTag(event.target.value)} className="input-field" placeholder="חפש תגית..." />
+                <datalist id="gallery-tags">
+                  {allTags.map((tag) => <option key={tag} value={tag} />)}
+                </datalist>
+              </Field>
             </div>
-          </div>
+          </section>
         )}
 
-        {/* Images Grid */}
-        <div>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-bold text-slate-800">
-              תמונות קיימות ({getFilteredImages().length}{filterCategory !== 'הכל' || filterTag ? ` מתוך ${images.length}` : ''})
-            </h3>
-            {images.length > 0 && (
-              <p className="text-sm text-slate-600 flex items-center gap-2">
-                <GripVertical size={16} />
-                גרור תמונות לסידור מחדש
-              </p>
-            )}
-          </div>
-          {images.length === 0 ? (
+        {/* Albums */}
+        <section>
+          <h3 className="text-lg font-bold text-slate-800">
+            בגלריה ({visibleCount}{filtering ? ` מתוך ${images.length}` : ''})
+          </h3>
+          {images.length > 0 && (
+            <p className="text-sm text-slate-600 mb-4">
+              אפשר לשנות את הסדר בגרירה או בחצים. התמונה הראשונה בכל אירוע היא תמונת השער.
+            </p>
+          )}
+          {loadState === 'loading' && <p className="text-center py-12 text-slate-500">טוען את הגלריה...</p>}
+          {ready && images.length === 0 && (
             <div className="text-center py-12 text-slate-500">
               <Image className="mx-auto mb-3" size={48} />
-              <p>אין תמונות בגלריה</p>
+              <p>הגלריה ריקה</p>
             </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {getFilteredImages().map((image, index) => (
-                <div
-                  key={image.id}
-                  draggable
-                  onDragStart={() => handleDragStart(index)}
-                  onDragEnter={() => handleDragEnter(index)}
-                  onDragEnd={handleDragEnd}
-                  className={`relative group cursor-move ${draggedIndex === index ? 'opacity-50' : ''}`}
-                >
-                  {/* Drag Handle */}
-                  <div className="absolute top-2 right-2 z-10 bg-white/90 p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity">
-                    <GripVertical size={20} className="text-slate-600" />
-                  </div>
+          )}
+          {images.length > 0 && visibleCount === 0 && <p className="text-center py-12 text-slate-500">אין פריטים שמתאימים לסינון</p>}
 
-                  <img
-                    src={image.urls?.medium || image.url}
-                    alt={image.title}
-                    className="w-full h-48 object-cover rounded-lg"
-                  />
-                  
-                  {editingId === image.id ? (
-                    <div className="absolute inset-0 bg-white rounded-lg p-3 flex flex-col overflow-y-auto">
-                      <input
-                        type="text"
-                        value={editData.title}
-                        onChange={(e) => setEditData({ ...editData, title: e.target.value })}
-                        className="input-field mb-2 text-sm"
-                        placeholder="כותרת"
-                      />
-                      <select
-                        value={editData.category}
-                        onChange={(e) => setEditData({ ...editData, category: e.target.value })}
-                        className="input-field mb-2 text-sm"
-                      >
-                        <option value="">בחר קטגוריה...</option>
-                        {CATEGORIES.map(cat => (
-                          <option key={cat} value={cat}>{cat}</option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        value={editData.tags}
-                        onChange={(e) => setEditData({ ...editData, tags: e.target.value })}
-                        className="input-field mb-2 text-sm"
-                        placeholder="תגיות (מופרדות בפסיק)"
-                      />
-                      <textarea
-                        value={editData.description}
-                        onChange={(e) => setEditData({ ...editData, description: e.target.value })}
-                        className="input-field mb-2 text-sm"
-                        placeholder="תיאור"
-                        rows="2"
-                      />
-                      <div className="flex gap-2 mt-auto">
-                        <button
-                          onClick={handleSaveEdit}
-                          className="flex-1 bg-green-500 hover:bg-green-600 text-white px-2 py-1.5 rounded text-xs flex items-center justify-center gap-1"
-                        >
-                          <Check size={12} />
-                          שמור
-                        </button>
-                        <button
-                          onClick={handleCancelEdit}
-                          className="flex-1 bg-slate-500 hover:bg-slate-600 text-white px-2 py-1.5 rounded text-xs flex items-center justify-center gap-1"
-                        >
-                          <X size={12} />
-                          ביטול
-                        </button>
-                      </div>
-                    </div>
+          <div className="space-y-3">
+            {visibleAlbums.map(({ album, items }, index) => {
+              const open = isOpen(album, index)
+              return (
+                <div key={album.id} className="border border-slate-200 rounded-lg">
+                  {renamingId === album.id ? (
+                    <RenameForm album={album} disabled={busy} onSave={(title) => handleRename(album, title)} onCancel={() => setRenamingId(null)} />
                   ) : (
-                    <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg flex flex-col items-center justify-center p-4">
-                      <h4 className="text-white font-bold mb-1 text-center">{image.title}</h4>
-                      {image.category && (
-                        <span className="text-xs bg-primary-500 text-white px-2 py-0.5 rounded mb-1">{image.category}</span>
-                      )}
-                      {Array.isArray(image.tags) && image.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1 justify-center mb-2">
-                          {image.tags.slice(0, 3).map((tag, i) => (
-                            <span key={i} className="text-xs bg-white/20 text-white px-1.5 py-0.5 rounded">{tag}</span>
-                          ))}
-                        </div>
-                      )}
-                      <p className="text-white/80 text-sm text-center mb-3">{image.description}</p>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => handleEditImage(image)}
-                          className="bg-blue-500 hover:bg-blue-600 text-white px-3 py-2 rounded-lg flex items-center gap-1"
-                        >
-                          <Edit2 size={14} />
-                          ערוך
-                        </button>
-                        <button
-                          onClick={() => handleDeleteImage(image.id)}
-                          className="bg-red-500 hover:bg-red-600 text-white px-3 py-2 rounded-lg flex items-center gap-1"
-                        >
-                          <Trash2 size={14} />
-                          מחק
-                        </button>
-                      </div>
+                    <div className="flex items-center gap-1 p-2">
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        onClick={() => setToggled({ ...toggled, [album.id]: !open })}
+                        className="flex-1 min-w-0 min-h-11 flex items-center gap-3 text-right rounded hover:bg-slate-50 p-1"
+                      >
+                        <ChevronDown size={20} className={`shrink-0 text-slate-500 transition-transform ${open ? '' : 'rotate-90'}`} />
+                        <img src={album.cover.urls?.thumb || getMedium(album.cover)} alt="" loading="lazy" className="w-14 h-12 shrink-0 object-cover rounded bg-slate-200" />
+                        <span className="min-w-0">
+                          <span className="block font-bold text-slate-800 truncate">{album.title}</span>
+                          <span className="block text-sm text-slate-500">
+                            {formatCounts(album)}
+                            {album.latest > 0 && ` · ${new Date(album.latest).toLocaleDateString('he-IL')}`}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setRenamingId(album.id)}
+                        className="shrink-0 min-h-11 px-3 text-sm text-primary-700 hover:bg-primary-50 rounded flex items-center gap-1 disabled:opacity-40"
+                      >
+                        <Edit2 size={14} />
+                        שנה שם
+                      </button>
+                    </div>
+                  )}
+
+                  {open && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-3 border-t border-slate-200">
+                      {items.map((item, position) => {
+                        const editing = editingId === item.id
+                        return (
+                          <div
+                            key={item.id}
+                            draggable={!editing && !busy}
+                            onDragStart={() => setDraggedId(item.id)}
+                            onDragEnter={() => {
+                              // Order only has meaning inside an album
+                              if (items.some(({ id }) => id === draggedId)) moveItem(draggedId, item.id)
+                            }}
+                            onDragOver={(event) => event.preventDefault()}
+                            onDragEnd={() => setDraggedId(null)}
+                            className={`border border-slate-200 rounded-lg overflow-hidden bg-white ${editing ? '' : 'cursor-move'} ${draggedId === item.id ? 'opacity-50' : ''}`}
+                          >
+                            <div className="relative">
+                              <img src={getMedium(item)} alt={item.title || album.title} loading="lazy" draggable={false} className="w-full h-44 object-cover bg-slate-200" />
+                              {isVideo(item) && (
+                                <span className="absolute bottom-2 left-2 bg-black/75 text-white text-xs px-2 py-1 rounded flex items-center gap-1" dir="ltr">
+                                  <Play size={12} fill="currentColor" />
+                                  {formatDuration(item.duration)}
+                                </span>
+                              )}
+                            </div>
+                            {editing ? (
+                              <EditForm item={item} disabled={busy} onSave={(changes) => handleSaveEdit(item.id, changes)} onCancel={() => setEditingId(null)} />
+                            ) : (
+                              <div className="p-3">
+                                <p className={`truncate ${hasRealTitle(item) ? 'font-medium text-slate-800' : 'text-slate-400'}`}>
+                                  {hasRealTitle(item) ? item.title : 'ללא כותרת'}
+                                </p>
+                                <p className="text-xs text-slate-500 truncate min-h-[1rem]">
+                                  {[item.category, ...(Array.isArray(item.tags) ? item.tags : [])].filter(Boolean).join(' · ')}
+                                </p>
+                                <div className="flex items-center mt-1 -mx-1">
+                                  <IconButton label="הזז אחורה" icon={ChevronRight} disabled={busy || position === 0} onClick={() => moveItem(item.id, items[position - 1].id)} />
+                                  <IconButton label="הזז קדימה" icon={ChevronLeft} disabled={busy || position === items.length - 1} onClick={() => moveItem(item.id, items[position + 1].id)} />
+                                  <span className="flex-1" />
+                                  <IconButton label="ערוך" icon={Edit2} disabled={busy} onClick={() => setEditingId(item.id)} className="text-primary-700 hover:bg-primary-50" />
+                                  <IconButton label="מחק" icon={Trash2} disabled={busy} onClick={() => handleDelete(item)} className="text-red-700 hover:bg-red-50" />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
                     </div>
                   )}
                 </div>
-              ))}
+              )
+            })}
+          </div>
+        </section>
+
+        {ready && images.length > 0 && (
+          <div className="mt-8 pt-4 border-t border-slate-200 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={handleStorageCheck}
+              disabled={busy || uploading || dirty}
+              className="min-h-11 px-4 text-sm border border-slate-300 text-slate-700 hover:bg-slate-50 rounded flex items-center gap-2 disabled:opacity-50"
+            >
+              <Wrench size={16} />
+              {cleaning ? 'בודק...' : 'בדיקת אחסון'}
+            </button>
+            <p className="text-sm text-slate-500">מאתר קבצים מיותרים ופריטים שהקבצים שלהם חסרים. דבר לא נמחק בלי אישור.</p>
+          </div>
+        )}
+      </div>
+
+      {/* Always in view, since the page is long and actions happen all along it */}
+      {(message || dirty) && createPortal(
+        <div className="fixed bottom-4 inset-x-4 z-50 mx-auto max-w-xl max-h-[60vh] overflow-y-auto space-y-2 rounded-lg shadow-lg" dir="rtl">
+          {message && (
+            <div className="relative">
+              <Message type={message.type}><div className="pl-10">{message.text}</div></Message>
+              <div className="absolute top-1.5 left-1.5">
+                <IconButton label="סגור הודעה" icon={X} onClick={() => setMessage(null)} />
+              </div>
             </div>
           )}
-        </div>
-      </div>
+          {dirty && (
+            <Message type="warning">
+              <div className="flex items-center justify-between gap-3">
+                <span>יש שינויים שעדיין לא נשמרו</span>
+                <button type="button" onClick={handleSave} disabled={busy || uploading} className="shrink-0 min-h-11 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded disabled:opacity-50">
+                  {saving ? 'שומר...' : 'שמור שינויים'}
+                </button>
+              </div>
+            </Message>
+          )}
+        </div>,
+        document.body
+      )}
     </div>
   )
 }

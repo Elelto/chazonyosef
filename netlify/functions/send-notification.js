@@ -1,37 +1,21 @@
-const admin = require('firebase-admin')
+import { FieldValue } from 'firebase-admin/firestore'
+import { getFirestore, getMessaging, verifyAuth } from './firebase-admin.js'
 
-if (!admin.apps.length) {
-  try {
-    // Only private key is sensitive - rest can be hardcoded
-    const serviceAccount = {
-      type: 'service_account',
-      project_id: 'chazon-e3dc4',
-      private_key_id: process.env.FIREBASE_ADMIN_PRIVATE_KEY_ID,
-      private_key: process.env.FIREBASE_ADMIN_PRIVATE_KEY?.replace(/\\n/g, '\n'),
-      client_email: process.env.FIREBASE_ADMIN_CLIENT_EMAIL,
-      client_id: process.env.FIREBASE_ADMIN_CLIENT_ID,
-      auth_uri: 'https://accounts.google.com/o/oauth2/auth',
-      token_uri: 'https://oauth2.googleapis.com/token',
-      auth_provider_x509_cert_url: 'https://www.googleapis.com/oauth2/v1/certs',
-      client_x509_cert_url: `https://www.googleapis.com/robot/v1/metadata/x509/${encodeURIComponent(process.env.FIREBASE_ADMIN_CLIENT_EMAIL)}`
-    }
-    
-    admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
-      projectId: 'chazon-e3dc4'
-    })
-    
-    console.log('✅ Firebase Admin initialized')
-  } catch (error) {
-    console.error('❌ Error initializing Firebase Admin:', error)
-  }
-}
-
-exports.handler = async (event, context) => {
+export const handler = async (event, context) => {
   if (event.httpMethod !== 'POST') {
     return {
       statusCode: 405,
       body: JSON.stringify({ error: 'Method not allowed' })
+    }
+  }
+
+  // Only a logged-in admin may message the subscribers
+  const { authenticated } = verifyAuth(context)
+  if (!authenticated) {
+    return {
+      statusCode: 401,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ error: 'Unauthorized - must be logged in as admin' })
     }
   }
 
@@ -47,7 +31,7 @@ exports.handler = async (event, context) => {
 
     console.log('📤 Sending notification:', { title, body, link })
 
-    const db = admin.firestore()
+    const db = getFirestore()
     const tokensSnapshot = await db.collection('fcmTokens').get()
 
     if (tokensSnapshot.empty) {
@@ -96,7 +80,7 @@ exports.handler = async (event, context) => {
     console.log('📨 Message payload:', JSON.stringify(message, null, 2))
     console.log('🚀 Sending to FCM...')
 
-    const response = await admin.messaging().sendEachForMulticast({
+    const response = await getMessaging().sendEachForMulticast({
       tokens,
       ...message
     })
@@ -145,7 +129,7 @@ exports.handler = async (event, context) => {
       title,
       body,
       link: link || '/',
-      sentAt: admin.firestore.FieldValue.serverTimestamp(),
+      sentAt: FieldValue.serverTimestamp(),
       successCount: response.successCount,
       failureCount: response.failureCount
     })

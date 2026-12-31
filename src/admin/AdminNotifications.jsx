@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react'
 import { Bell, Send, History, Trash2, Users } from 'lucide-react'
 import { collection, query, orderBy, limit, getDocs, getCountFromServer } from 'firebase/firestore'
 import { db } from '../firebase'
+import { authenticatedFetch } from '../utils/api'
 
 const AdminNotifications = () => {
   const [notification, setNotification] = useState({
@@ -57,11 +58,10 @@ const AdminNotifications = () => {
     setMessage('📤 שולח הודעה...')
 
     try {
-      const response = await fetch('/.netlify/functions/send-notification', {
+      // Renews the login token if it has expired
+      await window.netlifyIdentity?.currentUser()?.jwt()
+      const data = await authenticatedFetch('/.netlify/functions/send-notification', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
         body: JSON.stringify({
           title: notification.title,
           body: notification.body,
@@ -69,18 +69,12 @@ const AdminNotifications = () => {
         })
       })
 
-      const data = await response.json()
-
-      if (response.ok) {
-        setMessage(`✅ ההודעה נשלחה ל-${data.successCount} מנויים!`)
-        setNotification({ title: '', body: '', link: '' })
-        loadHistory()
-      } else {
-        setMessage(`❌ שגיאה: ${data.error}`)
-      }
+      setMessage(`✅ ההודעה נשלחה ל-${data.successCount} מנויים!`)
+      setNotification({ title: '', body: '', link: '' })
+      loadHistory()
     } catch (error) {
       console.error('❌ Error sending notification:', error)
-      setMessage('❌ שגיאה בשליחת ההודעה')
+      setMessage(`❌ ההודעה לא נשלחה: ${error.message}`)
     } finally {
       setSending(false)
       setTimeout(() => setMessage(''), 5000)

@@ -1,7 +1,10 @@
 // Firebase Admin SDK initialization
-import admin from 'firebase-admin'
+import { cert, getApps, initializeApp } from 'firebase-admin/app'
+import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore'
+import { getStorage as getAdminStorage } from 'firebase-admin/storage'
+import { getMessaging as getAdminMessaging } from 'firebase-admin/messaging'
 
-let firebaseApp = null
+let firebaseApp = getApps()[0] || null
 
 export const initializeFirebase = () => {
   if (firebaseApp) {
@@ -50,8 +53,8 @@ export const initializeFirebase = () => {
       client_x509_cert_url: `https://www.googleapis.com/robot/v1/metadata/x509/${encodeURIComponent(requiredVars.FIREBASE_CLIENT_EMAIL)}`
     }
 
-    firebaseApp = admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
+    firebaseApp = initializeApp({
+      credential: cert(serviceAccount),
       projectId: requiredVars.FIREBASE_PROJECT_ID,
       storageBucket: requiredVars.FIREBASE_STORAGE_BUCKET
     })
@@ -72,14 +75,21 @@ export const getFirestore = () => {
   if (!firebaseApp) {
     initializeFirebase()
   }
-  return admin.firestore()
+  return getAdminFirestore(firebaseApp)
 }
 
 export const getStorage = () => {
   if (!firebaseApp) {
     initializeFirebase()
   }
-  return admin.storage()
+  return getAdminStorage(firebaseApp)
+}
+
+export const getMessaging = () => {
+  if (!firebaseApp) {
+    initializeFirebase()
+  }
+  return getAdminMessaging(firebaseApp)
 }
 
 export const verifyAuth = (context) => {
