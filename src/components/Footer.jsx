@@ -131,11 +131,11 @@ const Footer = () => {
               </li>
               <li className="flex items-center gap-3">
                 <Phone size={20} className="text-gold-400 flex-shrink-0" />
-                <span className="text-slate-300">{content.contact.phone}</span>
+                <a href={`tel:${content.contact.phone}`} className="text-slate-300 hover:text-gold-400 transition-colors">{content.contact.phone}</a>
               </li>
               <li className="flex items-center gap-3">
                 <Mail size={20} className="text-gold-400 flex-shrink-0" />
-                <span className="text-slate-300">{content.contact.email}</span>
+                <a href={`mailto:${content.contact.email}`} className="text-slate-300 hover:text-gold-400 transition-colors">{content.contact.email}</a>
               </li>
             </ul>
           </div>
