@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { Layout, Save, RotateCcw } from 'lucide-react'
 import { fetchFromFirebase, saveToFirebase } from '../utils/api'
 
@@ -16,9 +17,6 @@ const AdminFooter = () => {
     },
     prayerTimes: {
       title: 'זמני תפילה',
-      shacharit: '6:30, 7:30',
-      mincha: '13:30',
-      arvit: '20:00',
       linkText: 'לזמנים מלאים →'
     },
     copyright: {
@@ -227,38 +225,10 @@ const AdminFooter = () => {
                 placeholder="זמני תפילה"
               />
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-slate-700 font-medium mb-2">שחרית</label>
-                <input
-                  type="text"
-                  value={content.prayerTimes.shacharit}
-                  onChange={(e) => updateContent('prayerTimes', 'shacharit', e.target.value)}
-                  className="input-field"
-                  placeholder="6:30, 7:30"
-                />
-              </div>
-              <div>
-                <label className="block text-slate-700 font-medium mb-2">מנחה</label>
-                <input
-                  type="text"
-                  value={content.prayerTimes.mincha}
-                  onChange={(e) => updateContent('prayerTimes', 'mincha', e.target.value)}
-                  className="input-field"
-                  placeholder="13:30"
-                />
-              </div>
-              <div>
-                <label className="block text-slate-700 font-medium mb-2">ערבית</label>
-                <input
-                  type="text"
-                  value={content.prayerTimes.arvit}
-                  onChange={(e) => updateContent('prayerTimes', 'arvit', e.target.value)}
-                  className="input-field"
-                  placeholder="20:00"
-                />
-              </div>
-            </div>
+            <p className="text-slate-600">
+              הזמנים בפוטר נלקחים אוטומטית מזמני ימי החול שבעמוד{' '}
+              <Link to="/admin/prayer-times" className="text-primary-600 underline">זמני תפילות</Link>.
+            </p>
             <div>
               <label className="block text-slate-700 font-medium mb-2">טקסט קישור</label>
               <input

@@ -17,9 +17,6 @@ const defaultContent = {
   },
   prayerTimes: {
     title: 'זמני תפילה',
-    shacharit: '6:30, 7:30',
-    mincha: '13:30',
-    arvit: '20:00',
     linkText: 'לזמנים מלאים →'
   },
   copyright: {
@@ -28,9 +25,15 @@ const defaultContent = {
   }
 }
 
+const PRAYERS = [['shacharit', 'שחרית'], ['mincha', 'מנחה'], ['arvit', 'ערבית']]
+
+// Weekday times come from the prayer times page, so they are edited in one place only
+const formatTimes = (times) => [times].flat().filter(Boolean).sort().join(', ')
+
 const Footer = () => {
   const currentYear = new Date().getFullYear()
   const [content, setContent] = useState(null)
+  const [weekday, setWeekday] = useState(null)
   const isDev = import.meta.env.DEV
 
   useEffect(() => {
@@ -44,6 +47,10 @@ const Footer = () => {
       setContent(defaultContent)
       return
     }
+
+    fetchFromFirebase('firebase-prayer-times')
+      .then((data) => setWeekday(data?.weekday))
+      .catch((error) => console.error('Error loading footer prayer times:', error))
 
     // In production, fetch from Firebase
     try {
@@ -144,18 +151,15 @@ const Footer = () => {
           <div>
             <h3 className="text-xl font-bold mb-4 text-gold-400">{content.prayerTimes.title}</h3>
             <div className="space-y-2 text-slate-300">
-              <div className="flex items-center gap-2">
-                <Clock size={18} className="text-gold-400" />
-                <span>שחרית: {content.prayerTimes.shacharit}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Clock size={18} className="text-gold-400" />
-                <span>מנחה: {content.prayerTimes.mincha}</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <Clock size={18} className="text-gold-400" />
-                <span>ערבית: {content.prayerTimes.arvit}</span>
-              </div>
+              {PRAYERS.map(([key, label]) => {
+                const times = formatTimes(weekday?.[key])
+                return times && (
+                  <div key={key} className="flex items-center gap-2">
+                    <Clock size={18} className="text-gold-400 flex-shrink-0" />
+                    <span>{label}: {times}</span>
+                  </div>
+                )
+              })}
               <Link
                 to="/prayer-times"
                 className="inline-block mt-3 text-gold-400 hover:text-gold-300 transition-colors underline"
