@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Phone, Save, RotateCcw } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase } from '../utils/api'
+import { fetchForEditing, saveToFirebase } from '../utils/api'
+import { useLiveLoad } from './useLiveLoad'
 
 const AdminContactPage = () => {
   const [content, setContent] = useState({
@@ -55,29 +56,10 @@ const AdminContactPage = () => {
   const [message, setMessage] = useState('')
   const [hasChanges, setHasChanges] = useState(false)
 
-  useEffect(() => {
-    loadContent()
-  }, [])
-
-  const loadContent = async () => {
-    try {
-      console.log('📥 Loading contact page content...')
-      const data = await fetchFromFirebase('firebase-contact-page')
-      
-      if (data.content) {
-        console.log('✅ Contact page content loaded:', data.content)
-        setContent(data.content)
-        localStorage.setItem('contactPageContent', JSON.stringify(data.content))
-      }
-    } catch (error) {
-      console.error('❌ Error loading contact page content:', error)
-      const saved = localStorage.getItem('contactPageContent')
-      if (saved) {
-        console.log('📦 Loaded from localStorage fallback')
-        setContent(JSON.parse(saved))
-      }
-    }
-  }
+  const { gate, reload: loadContent } = useLiveLoad(async () => {
+    const data = await fetchForEditing('firebase-contact-page', (d) => d.content && typeof d.content === 'object')
+    if (data) setContent(data.content)
+  })
 
   const handleSave = async () => {
     setSaving(true)
@@ -86,7 +68,6 @@ const AdminContactPage = () => {
     try {
       await saveToFirebase('firebase-contact-page', { content })
       
-      localStorage.setItem('contactPageContent', JSON.stringify(content))
       setMessage('✅ תוכן דף יצירת הקשר נשמר בהצלחה!')
       setHasChanges(false)
       console.log('✅ Contact page content saved successfully')
@@ -133,6 +114,8 @@ const AdminContactPage = () => {
     }))
     setHasChanges(true)
   }
+
+  if (gate) return gate
 
   return (
     <div className="space-y-6 animate-fade-in overflow-x-hidden max-w-full">
@@ -337,7 +320,7 @@ const AdminContactPage = () => {
               <input
                 type="text"
                 value={content.form.title}
-                onChange={(e) => updateNestedContent('form', 'title', e.target.value)}
+                onChange={(e) => updateContent('form', 'title', e.target.value)}
                 className="input-field"
                 placeholder="שלח לנו הודעה"
               />
@@ -348,7 +331,7 @@ const AdminContactPage = () => {
                 <input
                   type="text"
                   value={content.form.nameLabel}
-                  onChange={(e) => updateNestedContent('form', 'nameLabel', e.target.value)}
+                  onChange={(e) => updateContent('form', 'nameLabel', e.target.value)}
                   className="input-field"
                 />
               </div>
@@ -357,7 +340,7 @@ const AdminContactPage = () => {
                 <input
                   type="text"
                   value={content.form.namePlaceholder}
-                  onChange={(e) => updateNestedContent('form', 'namePlaceholder', e.target.value)}
+                  onChange={(e) => updateContent('form', 'namePlaceholder', e.target.value)}
                   className="input-field"
                 />
               </div>
@@ -367,7 +350,7 @@ const AdminContactPage = () => {
               <input
                 type="text"
                 value={content.form.submitButton}
-                onChange={(e) => updateNestedContent('form', 'submitButton', e.target.value)}
+                onChange={(e) => updateContent('form', 'submitButton', e.target.value)}
                 className="input-field"
                 placeholder="שלח הודעה"
               />
@@ -376,7 +359,7 @@ const AdminContactPage = () => {
               <label className="block text-slate-700 font-medium mb-2">הודעת הצלחה</label>
               <textarea
                 value={content.form.successMessage}
-                onChange={(e) => updateNestedContent('form', 'successMessage', e.target.value)}
+                onChange={(e) => updateContent('form', 'successMessage', e.target.value)}
                 className="input-field resize-none"
                 rows="2"
               ></textarea>
@@ -385,7 +368,7 @@ const AdminContactPage = () => {
               <label className="block text-slate-700 font-medium mb-2">הודעת שגיאה</label>
               <textarea
                 value={content.form.errorMessage}
-                onChange={(e) => updateNestedContent('form', 'errorMessage', e.target.value)}
+                onChange={(e) => updateContent('form', 'errorMessage', e.target.value)}
                 className="input-field resize-none"
                 rows="2"
               ></textarea>
@@ -402,7 +385,7 @@ const AdminContactPage = () => {
               <input
                 type="text"
                 value={content.map.title}
-                onChange={(e) => updateNestedContent('map', 'title', e.target.value)}
+                onChange={(e) => updateContent('map', 'title', e.target.value)}
                 className="input-field"
                 placeholder="מיקום"
               />
@@ -412,7 +395,7 @@ const AdminContactPage = () => {
               <input
                 type="text"
                 value={content.map.placeholder}
-                onChange={(e) => updateNestedContent('map', 'placeholder', e.target.value)}
+                onChange={(e) => updateContent('map', 'placeholder', e.target.value)}
                 className="input-field"
                 placeholder="מפה תתווסף בקרוב"
               />

@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { MessageSquare, Plus, Trash2, Save, Edit2, X } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase } from '../utils/api'
+import { fetchForEditing, saveToFirebase } from '../utils/api'
+import { useLiveLoad } from './useLiveLoad'
 
 const AdminAnnouncements = () => {
   const [announcements, setAnnouncements] = useState([])
@@ -10,27 +11,10 @@ const AdminAnnouncements = () => {
   const [message, setMessage] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState(null)
 
-  useEffect(() => {
-    loadAnnouncements()
-  }, [])
-
-  const loadAnnouncements = async () => {
-    try {
-      console.log('📥 Loading announcements via Netlify Function...')
-      const data = await fetchFromFirebase('firebase-announcements')
-      const announcements = data.announcements || []
-      console.log('✅ Announcements loaded:', announcements)
-      setAnnouncements(announcements)
-      localStorage.setItem('announcements', JSON.stringify(announcements))
-    } catch (error) {
-      console.error('❌ Error loading announcements:', error)
-      const saved = localStorage.getItem('announcements')
-      if (saved) {
-        console.log('📦 Loaded from localStorage fallback')
-        setAnnouncements(JSON.parse(saved))
-      }
-    }
-  }
+  const { gate } = useLiveLoad(async () => {
+    const data = await fetchForEditing('firebase-announcements', (d) => Array.isArray(d.announcements))
+    if (data) setAnnouncements(data.announcements)
+  })
 
   const handleAddOrUpdate = async () => {
     if (!newAnnouncement.title || !newAnnouncement.content) {
@@ -64,7 +48,6 @@ const AdminAnnouncements = () => {
     // Auto-save to Firebase
     try {
       await saveToFirebase('firebase-announcements', { announcements: updatedAnnouncements })
-      localStorage.setItem('announcements', JSON.stringify(updatedAnnouncements))
       setMessage(editingId ? '✅ הודעה עודכנה ונשמרה בהצלחה!' : '✅ הודעה נוספה ונשמרה בהצלחה!')
       console.log('✅ Announcement saved automatically')
     } catch (error) {
@@ -98,7 +81,6 @@ const AdminAnnouncements = () => {
     // Auto-save after delete
     try {
       await saveToFirebase('firebase-announcements', { announcements: updatedAnnouncements })
-      localStorage.setItem('announcements', JSON.stringify(updatedAnnouncements))
       setMessage('✅ הודעה נמחקה ונשמרה בהצלחה!')
       console.log('✅ Announcement deleted and saved automatically')
     } catch (error) {
@@ -121,7 +103,6 @@ const AdminAnnouncements = () => {
     try {
       await saveToFirebase('firebase-announcements', { announcements })
       
-      localStorage.setItem('announcements', JSON.stringify(announcements))
       setMessage('✅ ההודעות נשמרו בהצלחה!')
       console.log('✅ Announcements saved successfully')
       
@@ -133,6 +114,8 @@ const AdminAnnouncements = () => {
       setSaving(false)
     }
   }
+
+  if (gate) return gate
 
   return (
     <div className="space-y-6 animate-fade-in overflow-x-hidden max-w-full">

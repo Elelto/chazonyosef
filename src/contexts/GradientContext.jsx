@@ -4,6 +4,9 @@ import { applyGradient, applyButtonGradient } from '../utils/gradientUtils'
 
 const GradientContext = createContext()
 
+// First visit: how long to hold the page for its real colours before showing it anyway
+const MAX_WAIT_MS = 3000
+
 export const useGradient = () => {
   const context = useContext(GradientContext)
   if (!context) {
@@ -20,6 +23,7 @@ export const GradientProvider = ({ children }) => {
   }, [])
 
   const loadGradientSettings = async () => {
+    const timer = setTimeout(() => setGradientLoaded(true), MAX_WAIT_MS)
     try {
       // First, try to load from localStorage for immediate display
       const saved = localStorage.getItem('siteSettings')
@@ -31,6 +35,7 @@ export const GradientProvider = ({ children }) => {
         if (settings.buttonGradient) {
           applyButtonGradient(settings.buttonGradient)
         }
+        setGradientLoaded(true) // returning visitor: no need to wait for the server
       }
 
       // Then fetch from Firebase to get latest settings
@@ -48,6 +53,7 @@ export const GradientProvider = ({ children }) => {
     } catch (error) {
       console.error('Error loading gradient settings:', error)
     } finally {
+      clearTimeout(timer)
       setGradientLoaded(true)
     }
   }

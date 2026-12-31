@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Calendar, Plus, Trash2, Save, Edit2 } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase } from '../utils/api'
+import { fetchForEditing, saveToFirebase } from '../utils/api'
+import { useLiveLoad } from './useLiveLoad'
 
 const AdminEvents = () => {
   const [events, setEvents] = useState([])
@@ -15,27 +16,10 @@ const AdminEvents = () => {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
 
-  useEffect(() => {
-    loadEvents()
-  }, [])
-
-  const loadEvents = async () => {
-    try {
-      console.log('📥 Loading events via Netlify Function...')
-      const data = await fetchFromFirebase('firebase-events')
-      const events = data.events || []
-      console.log('✅ Events loaded:', events)
-      setEvents(events)
-      localStorage.setItem('events', JSON.stringify(events))
-    } catch (error) {
-      console.error('❌ Error loading events:', error)
-      const saved = localStorage.getItem('events')
-      if (saved) {
-        console.log('📦 Loaded from localStorage fallback')
-        setEvents(JSON.parse(saved))
-      }
-    }
-  }
+  const { gate } = useLiveLoad(async () => {
+    const data = await fetchForEditing('firebase-events', (d) => Array.isArray(d.events))
+    if (data) setEvents(data.events)
+  })
 
   const handleAddOrUpdate = () => {
     if (!newEvent.title || !newEvent.time) {
@@ -90,7 +74,6 @@ const AdminEvents = () => {
     try {
       await saveToFirebase('firebase-events', { events })
       
-      localStorage.setItem('events', JSON.stringify(events))
       setMessage('✅ האירועים נשמרו בהצלחה!')
       console.log('✅ Events saved successfully')
       
@@ -102,6 +85,8 @@ const AdminEvents = () => {
       setSaving(false)
     }
   }
+
+  if (gate) return gate
 
   return (
     <div className="space-y-6 animate-fade-in overflow-x-hidden max-w-full">

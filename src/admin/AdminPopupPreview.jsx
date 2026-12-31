@@ -7,7 +7,7 @@ const AdminPopupPreview = ({ popup, onClose }) => {
     switch (popup.type) {
       case 'warning': return <AlertTriangle size={32} className="text-red-500" />
       case 'info': return <Info size={32} className="text-blue-500" />
-      default: return <Bell size={32} className="text-gold-500" />
+      default: return <Bell size={32} className="text-primary-600" />
     }
   }
 
@@ -15,13 +15,13 @@ const AdminPopupPreview = ({ popup, onClose }) => {
     switch (popup.type) {
       case 'warning': return 'border-red-500 bg-red-50'
       case 'info': return 'border-blue-500 bg-blue-50'
-      default: return 'border-gold-500 bg-gold-50'
+      default: return 'border-primary-600 bg-primary-50'
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
-      <div className="relative w-full max-w-4xl bg-white rounded-xl shadow-2xl p-4 sm:p-6 max-h-[95vh] overflow-y-auto">
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+      <div className="relative w-full max-w-4xl bg-white rounded-xl shadow-2xl p-4 sm:p-6 max-h-[95vh] supports-[height:1dvh]:max-h-[90dvh] overflow-y-auto">
         <button 
           onClick={onClose}
           className="absolute top-2 left-2 sm:top-3 sm:left-3 p-2 sm:p-2.5 rounded-full bg-white hover:bg-slate-100 transition-colors text-slate-700 shadow-md z-10 border border-slate-200"
@@ -75,7 +75,7 @@ const AdminPopupPreview = ({ popup, onClose }) => {
                 className={`px-5 sm:px-6 py-2.5 sm:py-3 rounded-lg text-white font-medium text-sm sm:text-base min-w-[120px] ${
                   popup.type === 'warning' ? 'bg-red-500' :
                   popup.type === 'info' ? 'bg-blue-500' :
-                  'bg-gold-500'
+                  'bg-primary-700'
                 }`}
               >
                 {popup.buttonText || 'סגור'}

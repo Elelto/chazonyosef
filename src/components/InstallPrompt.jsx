@@ -137,8 +137,8 @@ const InstallPrompt = () => {
 
   if (showIOSInstructions) {
     return (
-      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 relative">
+      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[10000] flex items-center justify-center p-4">
+        <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 relative max-h-[95vh] supports-[height:1dvh]:max-h-[90dvh] overflow-y-auto">
           <button
             onClick={() => setShowIOSInstructions(false)}
             className="absolute top-4 left-4 text-gray-400 hover:text-gray-600 transition-colors"

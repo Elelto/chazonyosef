@@ -107,7 +107,6 @@ export const handler = async (event, context) => {
       metadata: {
         contentType: contentType,
         metadata: {
-          uploadedBy: user.email,
           uploadedAt: new Date().toISOString()
         }
       }

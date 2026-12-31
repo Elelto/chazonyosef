@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Settings, Save, RotateCcw, Palette, Type } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase } from '../utils/api'
+import { fetchForEditing, saveToFirebase } from '../utils/api'
+import { useLiveLoad } from './useLiveLoad'
 import ColorPicker from '../components/ColorPicker'
 import AccessibilityChecker from '../components/AccessibilityChecker'
 import ColorPresetManager from '../components/ColorPresetManager'
@@ -49,90 +50,29 @@ const AdminSiteSettings = () => {
   const [message, setMessage] = useState('')
   const [hasChanges, setHasChanges] = useState(false)
   const [showColorSection, setShowColorSection] = useState('editor')
-  const [loading, setLoading] = useState(true)
+
+  const { gate, reload: loadSettings } = useLiveLoad(async () => {
+    const data = await fetchForEditing('firebase-settings', (d) => d.settings && typeof d.settings === 'object')
+    if (data) setSettings(data.settings)
+  })
+  const ready = !gate
+
+  // Live preview while editing. Not before the load: the defaults above would recolour the site
+  useEffect(() => {
+    if (ready && settings.colors) applyColorsToCSS(settings.colors)
+  }, [ready, settings.colors])
 
   useEffect(() => {
-    loadSettings()
-  }, [])
+    if (ready && settings.font) applyFont(settings.font)
+  }, [ready, settings.font])
 
   useEffect(() => {
-    if (settings.colors) {
-      applyColorsToCSS(settings.colors)
-    }
-  }, [settings.colors])
+    if (ready && settings.gradient) applyGradient(settings.gradient)
+  }, [ready, settings.gradient])
 
   useEffect(() => {
-    if (settings.font) {
-      applyFont(settings.font)
-    }
-  }, [settings.font])
-
-  useEffect(() => {
-    if (settings.gradient) {
-      applyGradient(settings.gradient)
-    }
-  }, [settings.gradient])
-
-  useEffect(() => {
-    if (settings.buttonGradient) {
-      applyButtonGradient(settings.buttonGradient)
-    }
-  }, [settings.buttonGradient])
-
-  const loadSettings = async () => {
-    // First, load from localStorage synchronously to prevent flash
-    const saved = localStorage.getItem('siteSettings')
-    if (saved) {
-      try {
-        const cachedSettings = JSON.parse(saved)
-        console.log('🎨 Loading settings from localStorage (sync)')
-        setSettings(cachedSettings)
-        if (cachedSettings.colors) {
-          applyColorsToCSS(cachedSettings.colors)
-        }
-        if (cachedSettings.font) {
-          applyFont(cachedSettings.font)
-        }
-        if (cachedSettings.gradient) {
-          applyGradient(cachedSettings.gradient)
-        }
-        if (cachedSettings.buttonGradient) {
-          applyButtonGradient(cachedSettings.buttonGradient)
-        }
-      } catch (error) {
-        console.error('Error parsing localStorage settings:', error)
-      }
-    }
-    
-    // Mark as loaded so UI can render
-    setLoading(false)
-    
-    // Then fetch from Firebase in the background
-    try {
-      console.log('📥 Loading site settings from Firebase...')
-      const data = await fetchFromFirebase('firebase-settings')
-      
-      if (data.settings) {
-        console.log('✅ Site settings loaded from Firebase:', data.settings)
-        setSettings(data.settings)
-        localStorage.setItem('siteSettings', JSON.stringify(data.settings))
-        if (data.settings.colors) {
-          applyColorsToCSS(data.settings.colors)
-        }
-        if (data.settings.font) {
-          applyFont(data.settings.font)
-        }
-        if (data.settings.gradient) {
-          applyGradient(data.settings.gradient)
-        }
-        if (data.settings.buttonGradient) {
-          applyButtonGradient(data.settings.buttonGradient)
-        }
-      }
-    } catch (error) {
-      console.error('❌ Error loading site settings from Firebase:', error)
-    }
-  }
+    if (ready && settings.buttonGradient) applyButtonGradient(settings.buttonGradient)
+  }, [ready, settings.buttonGradient])
 
   const handleSave = async () => {
     setSaving(true)
@@ -241,13 +181,7 @@ const AdminSiteSettings = () => {
     setTimeout(() => setMessage(''), 3000)
   }
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <div className="spinner"></div>
-      </div>
-    )
-  }
+  if (gate) return gate
 
   return (
     <div className="space-y-6 overflow-x-hidden max-w-full">

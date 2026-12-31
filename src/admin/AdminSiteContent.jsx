@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { FileText, Save, RotateCcw } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase } from '../utils/api'
+import { fetchForEditing, saveToFirebase } from '../utils/api'
+import { useLiveLoad } from './useLiveLoad'
 
 const AdminSiteContent = () => {
   const [content, setContent] = useState({
@@ -68,29 +69,10 @@ const AdminSiteContent = () => {
   const [message, setMessage] = useState('')
   const [hasChanges, setHasChanges] = useState(false)
 
-  useEffect(() => {
-    loadContent()
-  }, [])
-
-  const loadContent = async () => {
-    try {
-      console.log('📥 Loading site content via Netlify Function...')
-      const data = await fetchFromFirebase('firebase-site-content')
-      
-      if (data.content) {
-        console.log('✅ Site content loaded:', data.content)
-        setContent(data.content)
-        localStorage.setItem('siteContent', JSON.stringify(data.content))
-      }
-    } catch (error) {
-      console.error('❌ Error loading site content:', error)
-      const saved = localStorage.getItem('siteContent')
-      if (saved) {
-        console.log('📦 Loaded from localStorage fallback')
-        setContent(JSON.parse(saved))
-      }
-    }
-  }
+  const { gate, reload: loadContent } = useLiveLoad(async () => {
+    const data = await fetchForEditing('firebase-site-content', (d) => d.content && typeof d.content === 'object')
+    if (data) setContent(data.content)
+  })
 
   const handleSave = async () => {
     setSaving(true)
@@ -99,7 +81,6 @@ const AdminSiteContent = () => {
     try {
       await saveToFirebase('firebase-site-content', { content })
       
-      localStorage.setItem('siteContent', JSON.stringify(content))
       setMessage('✅ התוכן נשמר בהצלחה!')
       setHasChanges(false)
       console.log('✅ Site content saved successfully')
@@ -145,6 +126,8 @@ const AdminSiteContent = () => {
     }))
     setHasChanges(true)
   }
+
+  if (gate) return gate
 
   return (
     <div className="space-y-6 animate-fade-in overflow-x-hidden max-w-full">

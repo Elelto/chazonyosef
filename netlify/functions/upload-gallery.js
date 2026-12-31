@@ -89,7 +89,7 @@ const uploadImage = async ({ fileData, fileName, contentType }, user) => {
     metadata: {
       contentType,
       cacheControl: CACHE_CONTROL,
-      metadata: { uploadedBy: user.email, uploadedAt: new Date().toISOString() }
+      metadata: { uploadedAt: new Date().toISOString() }
     }
   })
   await file.makePublic()
@@ -120,7 +120,6 @@ const startVideo = async ({ contentType, size }, user, event) => {
       contentLength: size,
       cacheControl: CACHE_CONTROL,
       metadata: {
-        uploadedBy: user.email,
         uploadedAt: new Date().toISOString(),
         expectedSize: String(size)
       }
@@ -197,12 +196,41 @@ const listFiles = async () => {
   })
 }
 
+// Older uploads carried the admin's email in their public metadata. Removes only that field.
+const removeUploader = async ({ storagePaths }) => {
+  if (
+    !Array.isArray(storagePaths) ||
+    storagePaths.length === 0 ||
+    storagePaths.length > 200 ||
+    !storagePaths.every((p) => typeof p === 'string' && p.startsWith(GALLERY_PREFIX))
+  ) {
+    return fail(400, 'Invalid storagePaths')
+  }
+
+  const bucket = getStorage().bucket()
+  const results = await Promise.allSettled(
+    storagePaths.map(async (storagePath) => {
+      const file = bucket.file(storagePath)
+      const [{ metadata }] = await file.getMetadata()
+      if (!metadata?.uploadedBy) return false
+      await file.setMetadata({ metadata: { uploadedBy: null } }) // null deletes the key, the rest is kept
+      return true
+    })
+  )
+  return reply(200, {
+    success: results.every((r) => r.status === 'fulfilled'),
+    cleaned: results.filter((r) => r.value === true).length,
+    failed: storagePaths.filter((_, i) => results[i].status === 'rejected')
+  })
+}
+
 const actions = {
   upload: uploadImage,
   'start-video': startVideo,
   'finish-video': finishVideo,
   delete: deleteFile,
-  list: listFiles
+  list: listFiles,
+  'remove-uploader': removeUploader
 }
 
 export const handler = async (event, context) => {

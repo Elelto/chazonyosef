@@ -129,7 +129,7 @@ const UrgentPopup = () => {
     switch (popup.type) {
       case 'warning': return <AlertTriangle size={32} className="text-red-500" />
       case 'info': return <Info size={32} className="text-blue-500" />
-      default: return <Bell size={32} className="text-gold-500" />
+      default: return <Bell size={32} className="text-primary-600" />
     }
   }
 
@@ -138,14 +138,14 @@ const UrgentPopup = () => {
     switch (popup.type) {
       case 'warning': return 'border-red-500 bg-red-50'
       case 'info': return 'border-blue-500 bg-blue-50'
-      default: return 'border-gold-500 bg-gold-50'
+      default: return 'border-primary-600 bg-primary-50'
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
+    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm animate-fade-in">
       <div 
-        className={`relative w-full max-w-lg p-4 sm:p-6 bg-white rounded-xl shadow-2xl border-t-4 transform transition-all duration-300 scale-100 max-h-[95vh] overflow-y-auto ${getThemeClasses()}`}
+        className={`relative w-full max-w-lg p-4 sm:p-6 bg-white rounded-xl shadow-2xl border-t-4 transform transition-all duration-300 scale-100 max-h-[95vh] supports-[height:1dvh]:max-h-[90dvh] overflow-y-auto ${getThemeClasses()}`}
         role="dialog"
         aria-modal="true"
       >
@@ -192,7 +192,7 @@ const UrgentPopup = () => {
             className={`px-5 sm:px-6 py-2.5 sm:py-3 rounded-lg text-white font-medium transition-transform active:scale-95 text-sm sm:text-base min-w-[120px] ${
               popup.type === 'warning' ? 'bg-red-500 hover:bg-red-600' :
               popup.type === 'info' ? 'bg-blue-500 hover:bg-blue-600' :
-              'bg-gold-500 hover:bg-gold-600'
+              'bg-primary-700 hover:bg-primary-800'
             }`}
           >
             {popup.buttonText || 'סגור'}

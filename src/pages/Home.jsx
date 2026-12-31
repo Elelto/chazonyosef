@@ -5,7 +5,7 @@ import { fetchFromFirebase } from '../utils/api'
 import LatestAlbums from '../components/home/LatestAlbums'
 import { useLatestAlbums } from '../components/home/useLatestAlbums'
 
-// Default content for development mode
+// Shown in development mode, and when the saved content cannot be loaded
 const defaultContent = {
   hero: {
     title: 'בית המדרש "חזון יוסף"',
@@ -90,11 +90,10 @@ const Home = () => {
     // In production, fetch from Firebase
     try {
       const data = await fetchFromFirebase('firebase-site-content')
-      if (data.content) {
-        setContent(data.content)
-      }
+      setContent({ ...defaultContent, ...data.content })
     } catch (error) {
       console.error('Error loading site content:', error)
+      setContent(defaultContent)
     } finally {
       setLoading(false)
     }

@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Clock, Save, Plus, Trash2 } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase } from '../utils/api'
+import { fetchForEditing, saveToFirebase } from '../utils/api'
+import { useLiveLoad } from './useLiveLoad'
 
 const AdminPrayerTimes = () => {
   const [prayerTimes, setPrayerTimes] = useState({
@@ -24,11 +25,6 @@ const AdminPrayerTimes = () => {
   })
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    loadPrayerTimes()
-  }, [])
 
   // Normalize old data format to new format (arrays)
   const normalizePrayerTimes = (data) => {
@@ -57,34 +53,10 @@ const AdminPrayerTimes = () => {
     return normalized
   }
 
-  const loadPrayerTimes = async () => {
-    try {
-      console.log('📥 Loading prayer times via Netlify Function...')
-
-      const data = await fetchFromFirebase('firebase-prayer-times')
-      console.log('✅ Prayer times loaded:', data)
-
-      // Normalize old format to new format
-      const normalizedData = normalizePrayerTimes(data)
-      console.log('🔄 Normalized prayer times:', normalizedData)
-
-      setPrayerTimes(normalizedData)
-      // Backup to localStorage
-      localStorage.setItem('prayerTimes', JSON.stringify(normalizedData))
-    } catch (error) {
-      console.error('❌ Error loading prayer times:', error)
-      setMessage('שגיאה בטעינת זמני התפילות')
-      // Try localStorage as fallback
-      const saved = localStorage.getItem('prayerTimes')
-      if (saved) {
-        console.log('📦 Loaded from localStorage fallback')
-        const normalizedData = normalizePrayerTimes(JSON.parse(saved))
-        setPrayerTimes(normalizedData)
-      }
-    } finally {
-      setLoading(false)
-    }
-  }
+  const { gate } = useLiveLoad(async () => {
+    const data = await fetchForEditing('firebase-prayer-times', (d) => d.weekday && d.shabbat)
+    if (data) setPrayerTimes(normalizePrayerTimes(data)) // old single values become arrays
+  })
 
   const handleWeekdayTimeChange = (prayer, index, value) => {
     const newTimes = { ...prayerTimes }
@@ -144,6 +116,8 @@ const AdminPrayerTimes = () => {
       setSaving(false)
     }
   }
+
+  if (gate) return gate
 
   return (
     <div className="space-y-6 animate-fade-in overflow-x-hidden max-w-full">

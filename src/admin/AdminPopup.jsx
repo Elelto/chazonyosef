@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react'
+import { useState, useRef, useMemo, useCallback, memo } from 'react'
 import { Bell, Save, Eye, AlertTriangle, Info, X, Upload, Trash2, Plus, Edit, List, Calendar } from 'lucide-react'
-import { fetchFromFirebase, saveToFirebase, uploadFile } from '../utils/api'
+import { fetchForEditing, saveToFirebase, uploadFile } from '../utils/api'
+import { useLiveLoad } from './useLiveLoad'
 import imageCompression from 'browser-image-compression'
 import AdminPopupPreview from './AdminPopupPreview'
 
@@ -272,7 +273,6 @@ const AdminPopup = () => {
   const [editingIndex, setEditingIndex] = useState(null)
   const [viewMode, setViewMode] = useState('list')
 
-  const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [compressing, setCompressing] = useState(false)
@@ -293,31 +293,11 @@ const AdminPopup = () => {
     createdAt: new Date().toISOString()
   }
 
-  useEffect(() => {
-    loadPopupSettings()
-  }, [])
-
-  const loadPopupSettings = async () => {
-    try {
-      console.log('📥 Loading popup settings...')
-      const data = await fetchFromFirebase('firebase-popup')
-      console.log('📦 Received data from Firebase:', data)
-
-      if (data && data.popups) {
-        console.log('✅ Setting popups array:', data.popups.length, 'items')
-        setPopups(data.popups)
-      } else if (data && data.popup) {
-        console.log('✅ Setting single popup as array')
-        setPopups([data.popup])
-      } else {
-        console.log('⚠️ No popup data found in Firebase')
-      }
-    } catch (error) {
-      console.error('❌ Error loading popup settings:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
+  const { gate } = useLiveLoad(async () => {
+    // Older data holds a single `popup` instead of a `popups` list
+    const data = await fetchForEditing('firebase-popup', (d) => Array.isArray(d.popups) || d.popup)
+    if (data) setPopups(data.popups || [data.popup])
+  })
 
   const handleCreateNew = useCallback(() => {
     setCurrentPopup({ ...emptyPopup, id: Date.now().toString(), createdAt: new Date().toISOString() })
@@ -335,10 +315,9 @@ const AdminPopup = () => {
     if (!confirm('האם אתה בטוח שברצונך למחוק מודעה זו?')) return
 
     const newPopups = popups.filter((_, i) => i !== index)
-    setPopups(newPopups)
-
     try {
       await saveToFirebase('firebase-popup', { popups: newPopups })
+      setPopups(newPopups)
       setMessage('✅ המודעה נמחקה בהצלחה!')
       setTimeout(() => setMessage(''), 3000)
     } catch (error) {
@@ -445,8 +424,8 @@ const AdminPopup = () => {
 
       console.log('💾 Saving to Firebase - Total popups:', newPopups.length)
       console.log('💾 Data being saved:', { popups: newPopups })
-      setPopups(newPopups)
       await saveToFirebase('firebase-popup', { popups: newPopups })
+      setPopups(newPopups) // only once stored, or a retry after a failure would add it twice
       console.log('✅ Firebase save completed successfully!')
       setMessage('✅ המודעה נשמרה בהצלחה!')
       setTimeout(() => {
@@ -506,12 +485,7 @@ const AdminPopup = () => {
           </div>
         )}
 
-        {loading ? (
-          <div className="text-center py-12">
-            <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600"></div>
-            <p className="mt-4 text-slate-600">טוען מודעות...</p>
-          </div>
-        ) : popups.length === 0 ? (
+        {popups.length === 0 ? (
           <div className="text-center py-12 bg-slate-50 rounded-lg border-2 border-dashed border-slate-200">
             <Bell size={48} className="mx-auto text-slate-300 mb-4" />
             <p className="text-slate-600 mb-4">אין מודעות במערכת</p>
@@ -584,16 +558,7 @@ const AdminPopup = () => {
   )
 
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
-          <p className="mt-4 text-slate-600">טוען...</p>
-        </div>
-      </div>
-    )
-  }
+  if (gate) return gate
 
   return (
     <>

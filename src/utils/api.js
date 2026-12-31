@@ -1,9 +1,11 @@
 // API utility functions for authenticated requests to Netlify Functions
 
+const FETCH_TIMEOUT_MS = 8000
+
 /**
- * Get the current user's authentication token
+ * Get the current user's authentication token, renewed if it has expired (tokens last about an hour)
  */
-export const getAuthToken = () => {
+export const getAuthToken = async () => {
   // Development mode bypass
   const isDevelopment = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
   if (isDevelopment) {
@@ -16,14 +18,19 @@ export const getAuthToken = () => {
     console.warn('⚠️ No authenticated user or token found')
     return null
   }
-  return user.token.access_token
+  try {
+    return await user.jwt()
+  } catch (error) {
+    console.error('❌ Could not renew the login:', error)
+    throw new Error('לא הצלחנו לחדש את החיבור. בדקו את האינטרנט ונסו שוב. אם זה חוזר, יש להתחבר מחדש')
+  }
 }
 
 /**
  * Make an authenticated API request to Netlify Functions
  */
 export const authenticatedFetch = async (url, options = {}) => {
-  const token = getAuthToken()
+  const token = await getAuthToken()
   
   if (!token) {
     throw new Error('Authentication required - please log in')
@@ -73,7 +80,7 @@ export const authenticatedFetch = async (url, options = {}) => {
 /**
  * Fetch data from Firebase via Netlify Function (public access)
  */
-export const fetchFromFirebase = async (endpoint) => {
+export const fetchFromFirebase = async (endpoint, { fresh = false } = {}) => {
   console.log('📥 Fetching from Firebase:', endpoint)
   
   // Development mode: fetch from localStorage
@@ -114,20 +121,47 @@ export const fetchFromFirebase = async (endpoint) => {
     // Letting it fall through to fetch allows 'netlify dev' to work if running
   }
   
-  const response = await fetch(`/.netlify/functions/${endpoint}`, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json'
+  // Give up on a server that hangs, so callers can show their fallback
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS)
+
+  try {
+    // fresh: unique address + no-store, so the service worker cannot answer with an old copy
+    const response = await fetch(`/.netlify/functions/${endpoint}${fresh ? `?t=${Date.now()}` : ''}`, {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      signal: controller.signal,
+      ...(fresh ? { cache: 'no-store' } : {})
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ error: 'Unknown error' }))
+      console.error('❌ Fetch failed:', error)
+      throw new Error(error.error || 'Failed to fetch data')
     }
-  })
 
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: 'Unknown error' }))
-    console.error('❌ Fetch failed:', error)
-    throw new Error(error.error || 'Failed to fetch data')
+    return await response.json()
+  } finally {
+    clearTimeout(timer)
   }
+}
 
-  return response.json()
+/**
+ * Load data that an admin screen is about to edit: always from the server, never a cached copy.
+ * Throws when the answer fails isValid. On localhost, returns null when nothing was saved yet.
+ */
+export const fetchForEditing = async (endpoint, isValid) => {
+  const isDevelopment = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+  try {
+    const data = await fetchFromFirebase(endpoint, { fresh: true })
+    if (!data || !isValid(data)) throw new Error(`Unexpected data from ${endpoint}`)
+    return data
+  } catch (error) {
+    if (isDevelopment) return null
+    throw error
+  }
 }
 
 /**
@@ -142,7 +176,7 @@ export const saveToFirebase = async (endpoint, data) => {
     console.log('🔧 Dev mode: Saving to localStorage instead of Firebase')
     
     // Check authentication even in dev mode
-    const token = getAuthToken()
+    const token = await getAuthToken()
     if (!token) {
       console.error('❌ Not authenticated - cannot save')
       throw new Error('לא מחובר - אנא התחבר מחדש')
