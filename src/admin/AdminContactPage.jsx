@@ -325,33 +325,6 @@ const AdminContactPage = () => {
                 </div>
               </div>
             </div>
-
-            {/* Hours */}
-            <div className="p-4 bg-white rounded-lg border border-slate-200">
-              <h4 className="font-bold text-slate-700 mb-3">שעות פעילות</h4>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-slate-600 text-sm font-medium mb-1">ימי חול</label>
-                  <input
-                    type="text"
-                    value={content.contactInfo.hours.weekdays}
-                    onChange={(e) => updateNestedContent('contactInfo', 'hours', 'weekdays', e.target.value)}
-                    className="input-field"
-                    placeholder="ימי חול: 6:00 - 22:00"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-600 text-sm font-medium mb-1">שבת</label>
-                  <input
-                    type="text"
-                    value={content.contactInfo.hours.shabbat}
-                    onChange={(e) => updateNestedContent('contactInfo', 'hours', 'shabbat', e.target.value)}
-                    className="input-field"
-                    placeholder="שבת: לפי זמני התפילות"
-                  />
-                </div>
-              </div>
-            </div>
           </div>
         </div>
 

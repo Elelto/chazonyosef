@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import emailjs from '@emailjs/browser'
-import { MapPin, Phone, Mail, Clock, CheckCircle, AlertCircle } from 'lucide-react'
+import { MapPin, Phone, Mail, CheckCircle, AlertCircle } from 'lucide-react'
 import { fetchFromFirebase } from '../utils/api'
 
 const Contact = () => {
@@ -202,22 +202,6 @@ const Contact = () => {
                     >
                       {pageContent.contactInfo.email}
                     </a>
-                  </div>
-                </div>
-              </div>
-
-              {/* Hours */}
-              <div className="card hover:shadow-xl transition-shadow">
-                <div className="flex items-start gap-4">
-                  <div className="bg-gold-100 p-3 rounded-lg flex-shrink-0">
-                    <Clock className="text-gold-600" size={28} />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-800 mb-2">שעות פעילות</h3>
-                    <div className="text-slate-600 space-y-1">
-                      <p>ימים א'-ה': 6:00-23:00</p>
-                      <p>שבת: סגור</p>
-                    </div>
                   </div>
                 </div>
               </div>
